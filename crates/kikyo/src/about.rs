@@ -141,6 +141,15 @@ const LIBRARIES: &[LibraryInfo] = &[
         copyright: "Mads Marquart & contributors",
         url: "https://github.com/madsmtm/objc2",
     },
+    LibraryInfo {
+        name: "objc2-foundation",
+        version: "0.3.2",
+        license: "MIT",
+        scope: "macOS",
+        purpose: "macOS Foundation API バインディング",
+        copyright: "Mads Marquart & contributors",
+        url: "https://github.com/madsmtm/objc2",
+    },
 ];
 
 const NOTICES: &[LicenseNotice] = &[

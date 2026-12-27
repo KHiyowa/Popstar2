@@ -19,6 +19,12 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+fn legacy_fixture(filename: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(filename)
+}
+
 #[test]
 fn all_distributed_layouts_and_maps_are_readable() {
     let map = new_jis_106();
@@ -37,7 +43,7 @@ fn all_distributed_layouts_and_maps_are_readable() {
         }
         count += 1;
     }
-    assert_eq!(count, 15);
+    assert_eq!(count, 12);
     for (filename, builtin) in [
         ("jis106_sample.txt", new_jis_106()),
         ("us101_sample.txt", new_us_101()),
@@ -55,8 +61,12 @@ fn all_distributed_layouts_and_maps_are_readable() {
 }
 
 fn output(filename: &str, section: &str, keys: &[&str]) -> Cell {
+    output_from_path(&root().join("layout").join(filename), section, keys)
+}
+
+fn output_from_path(path: &Path, section: &str, keys: &[&str]) -> Cell {
     let map = new_jis_106();
-    let doc = Document::load(root().join("layout").join(filename), &map).unwrap();
+    let doc = Document::load(path, &map).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
     let mut engine = Engine::new(
         doc.compile(section, &map, false).unwrap().layout,
         FIXED,
@@ -87,7 +97,7 @@ fn output(filename: &str, section: &str, keys: &[&str]) -> Cell {
                 .decisions,
         );
     }
-    assert_eq!(decisions.len(), 1, "{filename}: {keys:?}");
+    assert_eq!(decisions.len(), 1, "{}: {keys:?}", path.display());
     engine
         .layout()
         .definition(decisions[0].definition)
@@ -170,8 +180,22 @@ fn actual_shingeta_cells_produce_romaji_and_kana_sequences() {
         plain(output("新下駄配列.kky", ROMAJI, &["o", "t"])),
         "nilyu"
     );
-    assert_eq!(plain(output("新下駄.bnz", ROMAJI, &["a"])), "no");
-    assert_eq!(plain(output("新下駄.yab", ROMAJI, &["o"])), "ga");
+    assert_eq!(
+        plain(output_from_path(
+            &legacy_fixture("新下駄.bnz"),
+            ROMAJI,
+            &["a"]
+        )),
+        "no"
+    );
+    assert_eq!(
+        plain(output_from_path(
+            &legacy_fixture("新下駄.yab"),
+            ROMAJI,
+            &["o"]
+        )),
+        "ga"
+    );
     assert!(matches!(
         output("新下駄配列かな.kky", "かなシフト無し", &["a"]),
         Cell::Sequence(_)
@@ -307,13 +331,13 @@ fn actual_shift_planes_and_function_mappings_are_preserved() {
     assert_eq!(seq[0].key, KeySpec::Char('A'));
 
     let map = new_jis_106();
-    let doc = Document::load(root().join("layout/新下駄.yab"), &map).unwrap();
+    let doc = Document::load(legacy_fixture("新下駄.yab"), &map).unwrap();
     assert_eq!(doc.function_swaps[0].from, physical_key(0x38, false));
     assert_eq!(
         doc.function_swaps[0].to,
         FunctionTarget::Key(physical_key(0x201, false))
     );
-    let shifted = output("新下駄.yab", "拡張親指シフト1", &["a"]);
+    let shifted = output_from_path(&legacy_fixture("新下駄.yab"), "拡張親指シフト1", &["a"]);
     assert!(matches!(shifted, Cell::Sequence(seq) if seq[0].mods.ctrl));
 }
 
@@ -361,7 +385,7 @@ fn kky_profile_uses_the_layout_encoding_and_leaves_the_display_name_alone() {
 #[test]
 fn extended_thumb_resolves_legacy_sources_and_rejects_invalid_routes() {
     let map = new_jis_106();
-    let old = Document::load(root().join("layout/新下駄.yab"), &map).unwrap();
+    let old = Document::load(legacy_fixture("新下駄.yab"), &map).unwrap();
     let at = kikyo_core::legacy::Location {
         line: 42,
         column: 3,

@@ -13,15 +13,18 @@ use tao::{
 };
 use tray_icon::{
     Icon, TrayIconBuilder,
-    menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem},
+    menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu},
 };
 
 use crate::profile::{RegisteredLayout, tray_layouts, valid_id};
 
-pub enum Action {
+use super::PermissionPane;
+
+pub(super) enum Action {
     Toggle,
     Select(String),
     Reload,
+    RequestPermissions(Option<PermissionPane>),
     Exit,
 }
 pub struct Tray {
@@ -60,6 +63,13 @@ impl Tray {
                         Action::Select(line["select ".len()..].to_owned())
                     }
                     "reload" => Action::Reload,
+                    "permissions" => Action::RequestPermissions(None),
+                    "accessibility" => {
+                        Action::RequestPermissions(Some(PermissionPane::Accessibility))
+                    }
+                    "input-monitoring" => {
+                        Action::RequestPermissions(Some(PermissionPane::InputMonitoring))
+                    }
                     "exit" => break,
                     _ => continue,
                 };
@@ -149,6 +159,12 @@ pub fn run(path: PathBuf, enabled: bool) -> Result<(), Box<dyn std::error::Error
     let settings = item("設定を開く…");
     let toggle = item(label(enabled));
     let reload = item("配列を再読み込み");
+    let folder = item("設定フォルダを開く…");
+    let permissions = item("入力に必要な権限を要求…");
+    let accessibility = item("アクセシビリティを開く…");
+    let input_monitoring = item("入力監視を開く…");
+    let permission_panes =
+        Submenu::with_items("権限の設定画面", true, &[&accessibility, &input_monitoring])?;
     let exit = item("Kikyo2 を終了");
     let menu = Menu::with_items(&[
         &settings,
@@ -156,6 +172,9 @@ pub fn run(path: PathBuf, enabled: bool) -> Result<(), Box<dyn std::error::Error
         &toggle,
         &reload,
         &PredefinedMenuItem::separator(),
+        &folder,
+        &permissions,
+        &permission_panes,
         &exit,
     ])?;
     let tooltip = |on| {
@@ -278,6 +297,18 @@ pub fn run(path: PathBuf, enabled: bool) -> Result<(), Box<dyn std::error::Error
                     }
                 }
                 EventCommand::Menu(e) if e.id == *toggle.id() => println!("toggle"),
+                EventCommand::Menu(e) if e.id == *folder.id() => {
+                    if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty())
+                        && let Err(error) = Command::new("/usr/bin/open").arg(dir).status()
+                    {
+                        eprintln!("Kikyo2 settings folder: {error}");
+                    }
+                }
+                EventCommand::Menu(e) if e.id == *permissions.id() => println!("permissions"),
+                EventCommand::Menu(e) if e.id == *accessibility.id() => println!("accessibility"),
+                EventCommand::Menu(e) if e.id == *input_monitoring.id() => {
+                    println!("input-monitoring")
+                }
                 EventCommand::Menu(e) if e.id == *reload.id() => println!("reload"),
                 EventCommand::Menu(e) if e.id != *exit.id() => {
                     if let Some((layout, entry)) =

@@ -1,4 +1,4 @@
-"""Build a portable release archive for the current host."""
+"""Build a Windows release archive or a universal macOS disk image."""
 
 import argparse
 import platform
@@ -55,21 +55,27 @@ def main():
     with TemporaryDirectory(dir=output) as temporary:
         work = Path(temporary)
         target = ROOT / "target"
-        subprocess.run(
-            ["cargo", "build", "--locked", "--release", "-p", "kikyo2",
-             "--target-dir", str(target)],
-            cwd=ROOT,
-            check=True,
-        )
         stage = work / "Kikyo2"
         stage.mkdir()
+        architectures = [] if windows else ["aarch64-apple-darwin", "x86_64-apple-darwin"]
+        binaries = []
+        for architecture in architectures or [None]:
+            command = ["cargo", "build", "--locked", "--release", "-p", "kikyo2",
+                       "--target-dir", str(target)]
+            if architecture:
+                command += ["--target", architecture]
+            subprocess.run(command, cwd=ROOT, check=True)
+            build_dir = target / architecture if architecture else target
+            binaries.append(build_dir / "release" / executable)
         if windows:
-            shutil.copy2(target / "release" / executable, stage / executable)
+            shutil.copy2(binaries[0], stage / executable)
         else:
-            contents = stage / "Kikyo2.app" / "Contents"
+            app = stage / "Kikyo2.app"
+            contents = app / "Contents"
             binary_dir = contents / "MacOS"
             binary_dir.mkdir(parents=True)
-            shutil.copy2(target / "release" / executable, binary_dir / executable)
+            subprocess.run(["lipo", "-create", *binaries, "-output", binary_dir / executable],
+                           check=True)
             resources = contents / "Resources"
             resources.mkdir()
             (resources / "Kikyo2.icns").write_bytes(mac_icon())
@@ -88,14 +94,26 @@ def main():
         assets = (ROOT / "scripts/release-assets.txt").read_text(encoding="utf-8")
         for name in assets.splitlines():
             asset = Path(name)
-            destination_dir = resources if not windows and asset.parts[0] == "layout" else stage
+            destination_dir = stage if windows else resources
             destination = destination_dir / asset
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / asset, destination)
-        shutil.copytree(ROOT / "doc", stage / "doc")
-        name = f"Kikyo2-v{version}-{system.lower()}-{platform.machine().lower()}"
-        archive = shutil.make_archive(str(work / name), "zip", work, stage.name)
-        destination = output / f"{name}.zip"
+        if windows:
+            shutil.copytree(ROOT / "doc", stage / "doc")
+            name = f"Kikyo2-v{version}-windows-{platform.machine().lower()}"
+            archive = shutil.make_archive(str(work / name), "zip", work, stage.name)
+        else:
+            shutil.copytree(ROOT / "doc", resources / "doc")
+            (stage / "Applications").symlink_to("/Applications", target_is_directory=True)
+            shutil.copy2(ROOT / "scripts/macos-readme.txt", stage / "はじめに.txt")
+            subprocess.run(["codesign", "--force", "--sign", "-", app], check=True)
+            subprocess.run(["codesign", "--verify", "--strict", app], check=True)
+            name = f"Kikyo2-v{version}-macos-universal"
+            archive = work / f"{name}.dmg"
+            # Preserve Unicode resource filenames covered by the app signature.
+            subprocess.run(["hdiutil", "create", "-volname", "Kikyo2", "-srcfolder",
+                            stage, "-fs", "APFS", "-format", "UDZO", archive], check=True)
+        destination = output / Path(archive).name
         Path(archive).replace(destination)
         print(destination)
         if iscc:

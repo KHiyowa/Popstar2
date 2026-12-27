@@ -932,8 +932,11 @@ mod tests {
 
     #[test]
     fn repeat_policy_preserves_original_down_and_up_and_ignores_noncharacters() {
-        let disabled = "character.repeat_assigned=false\ncharacter.repeat_unassigned=false\n";
-        let mut typing = Typing::new(compile(disabled).unwrap(), ACTIVE);
+        let no_thumbs = "thumb.left.key=none\nthumb.right.key=none\n";
+        let disabled = format!(
+            "{no_thumbs}character.repeat_assigned=false\ncharacter.repeat_unassigned=false\n"
+        );
+        let mut typing = Typing::new(compile(&disabled).unwrap(), ACTIVE);
         assert_eq!(
             send(&mut typing, ACTIVE, 0, Input::Down(ONE)),
             (true, vec![KeySpec::Char('a')])
@@ -959,7 +962,7 @@ mod tests {
             send(&mut typing, ACTIVE, 6, Input::Repeat(RETURN)),
             (false, vec![])
         );
-        typing.replace(compile("").unwrap());
+        typing.replace(compile(no_thumbs).unwrap());
         let next = Context {
             generation: 1,
             ..ACTIVE
@@ -1005,7 +1008,8 @@ mod tests {
 
     #[test]
     fn prefix_skips_unassigned_key_and_consumes_only_one_match() {
-        let mut typing = Typing::new(compile(PREFIX).unwrap(), ACTIVE);
+        let options = format!("{PREFIX}thumb.right.key=none\n");
+        let mut typing = Typing::new(compile(&options).unwrap(), ACTIVE);
         let mut event = |time, input| send(&mut typing, ACTIVE, time, input);
         assert_eq!(event(0, Input::Down(SPACE)), (true, vec![]));
         assert_eq!(event(1, Input::Repeat(SPACE)), (true, vec![]));
@@ -1054,7 +1058,8 @@ mod tests {
 
     #[test]
     fn focus_and_profile_switch_cancel_prefix_and_its_pending_tap() {
-        let mut typing = Typing::new(compile(PREFIX).unwrap(), ACTIVE);
+        let options = format!("{PREFIX}thumb.right.key=none\n");
+        let mut typing = Typing::new(compile(&options).unwrap(), ACTIVE);
         send(&mut typing, ACTIVE, 0, Input::Down(SPACE));
         typing.cancel_layers();
         let next = Context {
@@ -1069,7 +1074,7 @@ mod tests {
         send(&mut typing, next, 3, Input::Up(ONE));
         send(&mut typing, next, 4, Input::Down(SPACE));
         send(&mut typing, next, 5, Input::Up(SPACE));
-        typing.replace(compile(PREFIX).unwrap());
+        typing.replace(compile(&options).unwrap());
         let next = Context {
             generation: 2,
             ..ACTIVE

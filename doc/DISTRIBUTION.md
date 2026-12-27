@@ -1,24 +1,28 @@
 # 配布試作
 
-Rust と Python 3 をインストールした Windows または macOS で、リポジトリ直下から実行する。
+Rust と Python 3 を用意し、リポジトリ直下で実行する。
 
 ```text
-python scripts/package_release.py
+python3 scripts/package_release.py
 ```
 
-`artifacts/distribution` に現行ホスト向けの ZIP を出力する。ファイル名にはバージョン、OS、CPU を含める（例 `Kikyo2-v0.1.5-windows-amd64.zip`）。Windows ではポータブル EXE、macOS では `Kikyo2.app` を収める。配列、キーマップ、ライセンス（`LICENSE`）、文書も同梱する。
+成果物は `artifacts/distribution` に生成される。Windows はポータブル ZIP、macOS は Apple Silicon と Intel に対応する Universal DMG を生成する。macOS のビルドには Xcode Command Line Tools と以下の Rust ターゲットが必要。
 
-アプリのバージョンは実行ファイルに `--version` を付けて確認できる。現在のバージョンは `0.1.5`（Cargo パッケージ、Windows のバージョン情報リソース、インストーラー、macOS の `Info.plist` で共通）。
+```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+```
 
-Windows では ZIP を展開し、PowerShell で `.\kikyo2.exe --help` を実行する。設定ファイルを使う場合はそのパスを引数に渡す。配列を変更する場合やログイン時起動を登録する場合は、[OS 別の操作手順](PLATFORM-INPUT.md)を参照する。
+## macOS のインストール
 
-macOS では `Kikyo2.app/Contents/MacOS/kikyo2 --request-permissions` をターミナルから実行し、アクセシビリティと入力監視を許可する。設定ファイルは同じ実行ファイルの引数に渡せる。macOS の生成・起動確認と、署名・公証は残っている。
+DMG を開き、`Kikyo2.app` を「Applications」にドラッグする。アプリケーションフォルダから起動し、メニューバーの桔梗から「入力に必要な権限を要求…」を選ぶ。開いた画面で Kikyo2 を許可し、メニューからもう一度選んで残りの権限を許可する。「権限の設定画面」からアクセシビリティと入力監視をそれぞれ直接開くこともできる。Kikyo2 が一覧になければ「＋」からアプリケーションフォルダの `Kikyo2.app` を追加する。両方を許可したら Kikyo2 を再起動する。
 
-設定画面は Windows で WebView2 Runtime、macOS で WKWebView を使用する。Windows のアイコン埋め込みには Windows SDK のリソースコンパイラを使用する。配布物には設定画面とアイコンを内蔵する。
+配列とキーマップの原本は `Kikyo2.app/Contents/Resources` に同梱する。標準設定で初めて起動すると、`~/Library/Application Support/Kikyo2` の `layout` と `map` に不足している見本をコピーする。同名の既存ファイルは保持される。桔梗メニューの「設定フォルダを開く…」で編集用のフォルダを Finder に表示できる。「配列定義ファイルを選ぶ」から配列を登録する。カスタムキーマップのパスは `map/jis106_sample.txt` のように設定ファイルからの相対パスで指定できる。すでに別の場所から登録した定義も、引き続きそのパスから読み込む。
 
-定義ファイルの見本は Windows では実行ファイル横の `layout`、macOS では `Kikyo2.app/Contents/Resources/layout` に収める。
+スクリプトはアプリをアドホック署名する。一般公開用の配布には Developer ID Application 署名と Apple の公証を行う。 [Apple の配布手順](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution)
 
-設定画面の「配列定義ファイルを選ぶ」から、配布物の `layout` にあるファイルを選んで登録する。登録は選んだファイルを参照する。 [初回起動と配列の登録](PLATFORM-INPUT.md#初回起動と配列の登録)
+## Windows ポータブル版
+
+ZIP を展開し、PowerShell で `./kikyo2.exe --help` を実行できる。配列とキーマップの見本は実行ファイル横の `layout` と `map` に収める。起動・登録手順は [OS 別の操作手順](PLATFORM-INPUT.md) を参照する。設定画面には WebView2 Runtime を使用する。
 
 ## Windows インストーラー
 

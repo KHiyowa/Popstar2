@@ -36,6 +36,15 @@ unsafe extern "C" {
     pub(super) fn CFRunLoopAddSource(run_loop: Ref, source: Ref, mode: Ref);
     pub(super) fn CFRunLoopRemoveSource(run_loop: Ref, source: Ref, mode: Ref);
     pub(super) fn CFRunLoopRunInMode(mode: Ref, seconds: f64, return_after_source: u8) -> i32;
+    static kCFBooleanTrue: Ref;
+    fn CFDictionaryCreate(
+        allocator: Ref,
+        keys: *const Ref,
+        values: *const Ref,
+        count: isize,
+        key_callbacks: Ref,
+        value_callbacks: Ref,
+    ) -> Ref;
     fn CFRelease(value: Ref);
     fn CFEqual(left: Ref, right: Ref) -> u8;
     fn CFStringGetCString(value: Ref, buffer: *mut c_char, len: isize, encoding: u32) -> u8;
@@ -73,6 +82,8 @@ unsafe extern "C" {
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
     pub(super) fn AXIsProcessTrusted() -> bool;
+    static kAXTrustedCheckOptionPrompt: Ref;
+    fn AXIsProcessTrustedWithOptions(options: Ref) -> bool;
     pub(super) fn AXUIElementCreateSystemWide() -> Ref;
     pub(super) fn AXUIElementCreateApplication(pid: i32) -> Ref;
     pub(super) fn AXUIElementSetMessagingTimeout(element: Ref, seconds: f32) -> i32;
@@ -150,4 +161,21 @@ pub(super) fn attribute(element: &Owned, name: &Owned) -> Option<Owned> {
 pub(super) fn title(element: &Owned, name: &Owned) -> Option<String> {
     let value = attribute(element, name)?;
     string(value.as_ptr())
+}
+
+pub(super) fn request_accessibility_access() {
+    unsafe {
+        // Both entries are system constants and outlive the options dictionary.
+        let options = Owned::new(CFDictionaryCreate(
+            ptr::null_mut(),
+            &raw const kAXTrustedCheckOptionPrompt,
+            &raw const kCFBooleanTrue,
+            1,
+            ptr::null_mut(),
+            ptr::null_mut(),
+        ));
+        if let Some(options) = options {
+            AXIsProcessTrustedWithOptions(options.as_ptr());
+        }
+    }
 }

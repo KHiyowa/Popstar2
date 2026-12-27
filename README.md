@@ -38,7 +38,7 @@
 | OS | アーキテクチャ | 現在のステータス |
 | :--- | :--- | :--- |
 | **Windows** (10 / 11) | x64 | Release ビルド・自動テスト・設定画面・常駐動作・実 IME での手打ち診断とオフライン再生まで確認済み |
-| **macOS** | Apple Silicon / Intel | Event Tap・メニューバー・ログイン時起動・設定画面を実装し両 CPU で静的検査済み（実機でのビルド・権限・IME・配布検証は今後実施予定） |
+| **macOS** | Apple Silicon / Intel | Event Tap・メニューバー・ログイン時起動・設定画面を実装。Universal DMG を生成可能 |
 
 ---
 
@@ -181,12 +181,12 @@
 ### はじめかた
 
 1. `kikyo2` を起動します。初回は配列未登録（キー入力透過）の状態で設定画面が開きます。
-2. 設定画面の **「配列定義ファイルを選ぶ」** から、配布物の `layout/`（macOS は `Kikyo2.app/Contents/Resources/layout`）や任意のフォルダにある `.kky` / `.yab` / `.bnz` ファイルを選択します。
+2. 設定画面の **「配列定義ファイルを選ぶ」** から、配布物の `layout/`（macOS は `~/Library/Application Support/Kikyo2/layout`）や任意のフォルダにある `.kky` / `.yab` / `.bnz` ファイルを選択します。
 3. **「保存して適用」** を押すと、すぐに常駐変換へ反映されます。
 4. 設定画面を閉じても通知領域 / メニューバーに常駐し、配列切替・一時停止・再読み込み・終了をいつでも行えます。
 
 > [!IMPORTANT]
-> **macOS で初めて起動する場合**は、先にターミナルから権限を要求し、「システム設定」→「プライバシーとセキュリティ」で **アクセシビリティ** と **入力監視** を許可してからアプリを再起動してください。
+> **macOS で初めて起動する場合**は、メニューバーの桔梗から **「入力に必要な権限を要求…」** を選ぶと、不足している権限の設定画面が開きます。**アクセシビリティ** と **入力監視** の両方で Kikyo2 を許可し、アプリを再起動してください。各画面は **「権限の設定画面」** からも直接開けます。
 > ```bash
 > ./Kikyo2.app/Contents/MacOS/kikyo2 --request-permissions
 > ```
@@ -338,7 +338,7 @@ Kikyo2/
 │   └── kikyo/            # Windows / macOS 常駐アダプター・トレイ・設定 UI (tao/wry)・統計/診断・移行 CLI
 ├── layout/               # 配列定義ファイル（配布物には 12 ファイルを同梱）
 ├── map/                  # 物理キーマップ見本（JIS106 / US101）
-├── scripts/              # ポータブル ZIP・macOS .app・Windows インストーラー生成スクリプト
+├── scripts/              # ポータブル ZIP・macOS DMG・Windows インストーラー生成スクリプト
 └── doc/                  # 設計書・同時打鍵仕様・配列互換仕様・移行ガイド・機能対応表
 ```
 
@@ -375,7 +375,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 ### 配布パッケージの作成
 
 ```bash
-# 実行中 OS 向けのポータブル ZIP（Windows）または .app 入り ZIP（macOS）を作成
+# 実行中 OS 向けのポータブル ZIP（Windows）または Universal DMG（macOS）を作成
 python scripts/package_release.py
 
 # Windows 用インストーラーも併せて作成（管理者権限不要・Inno Setup 6 が必要）
@@ -396,7 +396,7 @@ python scripts/package_release.py --installer --iscc "C:\Program Files (x86)\Inn
 | [旧配列の互換仕様](doc/LAYOUT-COMPATIBILITY.md) | `.kky` / `.yab` / `.bnz` の読込規則、文字コード、物理キーマップ対応 |
 | [OS アダプターと検証](doc/PLATFORM-INPUT.md) | Windows / macOS の起動、IME 検出、除外ルール、管理ショートカット、ログイン時起動、診断レポート再生 |
 | [旧 Kikyo の設定移行](doc/SETTINGS-MIGRATION.md) | `settings.json`・`analytics.json` の移行手順と引き継ぎ項目 |
-| [配布試作](doc/DISTRIBUTION.md) | ポータブル ZIP・macOS `.app`・Windows インストーラーのビルド手順 |
+| [配布試作](doc/DISTRIBUTION.md) | ポータブル ZIP・macOS DMG・Windows インストーラーのビルド手順 |
 | [旧版との機能対応表](doc/FEATURE-PARITY.md) | 旧 Kikyo (`68d16ee`) との機能比較と最新の検証記録 |
 | [実装計画](doc/IMPLEMENTATION-PLAN.md) | 開発フェーズ、進捗状況、リリース判定条件 |
 

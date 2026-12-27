@@ -564,6 +564,10 @@
       color: var(--text-primary);
     }
 
+    label.setting-label {
+      cursor: pointer;
+    }
+
     .setting-hint {
       display: block;
       font-size: 12px;
@@ -963,8 +967,8 @@
     }
 
     .textarea-ini {
-      height: calc(100vh - 300px);
-      min-height: 260px;
+      height: calc(100vh - 320px);
+      min-height: 240px;
     }
 
     .textarea-trace {
@@ -1053,6 +1057,21 @@
 
     .switch input:focus-visible + .switch-track {
       box-shadow: var(--shadow-focus);
+    }
+
+    .switch input:disabled {
+      cursor: not-allowed;
+    }
+
+    .switch-state {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      min-width: 3.5em;
+    }
+
+    .switch-state.is-on {
+      color: var(--text-primary);
     }
 
     /* Inline Checkbox */
@@ -1212,12 +1231,40 @@
 
     .layout-help-fields {
       border: 0;
+      border-top: 1px solid var(--border-subtle);
       padding: 0;
       margin: 0;
       min-inline-size: 0;
     }
     .layout-help-fields:disabled {
       opacity: 0.6;
+    }
+    .layout-help-fields:disabled .btn:disabled {
+      opacity: 1;
+    }
+
+    .inline-warning {
+      margin: 0 0 12px;
+      padding: 8px 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--warning-border);
+      background: var(--warning-soft);
+      color: var(--warning);
+      font-size: 12.5px;
+      line-height: 1.5;
+    }
+
+    .diagnostic-notes {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      margin-top: 14px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border-subtle);
+    }
+
+    .diagnostic-notes .hint-note {
+      margin: 0;
     }
 
     /* Shortcut Row */
@@ -1293,6 +1340,15 @@
       color: var(--text-secondary);
       font-size: 14px;
       margin-bottom: 4px;
+    }
+
+    .empty-state-actions {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 14px;
     }
 
     /* Form Grid for Exclusions */
@@ -2871,6 +2927,26 @@
       font-weight: 700;
     }
 
+    .thumb-grid .setting-summary-values {
+      grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+      gap: 8px 12px;
+      margin: 12px 0;
+      font-size: 13px;
+    }
+
+    .thumb-grid .setting-summary-values dd {
+      text-align: right;
+    }
+
+    .confirm-dialog-message {
+      margin: 10px 0 0;
+      font-size: 13.5px;
+      color: var(--text-secondary);
+      line-height: 1.6;
+      white-space: pre-line;
+      overflow-wrap: anywhere;
+    }
+
     .timing-page .timing-summary-actions {
       justify-content: flex-start;
     }
@@ -3127,7 +3203,7 @@
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M12 2v9M6.2 5.4a8.5 8.5 0 1 0 11.6 0" />
             </svg>
-            <span>起動・IME</span>
+            <span>一般・操作</span>
           </button>
           <button class="nav-btn" data-page="exclusions">
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -3432,10 +3508,85 @@
       }
     }
 
-    function requestClose() {
+    let settingControlSeq = 0;
+    const nextControlId = () => "setting-ctrl-" + ++settingControlSeq;
+    let activeConfirmDialog = null;
+
+    function confirmDialog({
+      title = "確認",
+      message: bodyMessage,
+      detail = "",
+      confirmText = "続行",
+      cancelText = "キャンセル",
+      danger = false,
+    }) {
+      if (activeConfirmDialog) {
+        activeConfirmDialog.focus();
+        return Promise.resolve(false);
+      }
+      return new Promise((resolve) => {
+        let settled = false;
+        const finish = (result) => {
+          if (settled) return;
+          settled = true;
+          activeConfirmDialog = null;
+          resolve(result);
+        };
+        const titleId = "confirm-dialog-title-" + ++settingControlSeq;
+        const dialog = el(document.body, "dialog", {
+          class: "setting-write-dialog",
+          "aria-labelledby": titleId,
+        });
+        activeConfirmDialog = dialog;
+        const body = el(dialog, "div", { class: "card-body-pad" });
+        el(body, "h2", { id: titleId, class: "card-title" }, title);
+        if (bodyMessage) {
+          el(body, "p", { class: "confirm-dialog-message" }, bodyMessage);
+        }
+        if (detail) {
+          el(body, "div", { class: "path-box" }, detail);
+        }
+        const foot = el(dialog, "div", { class: "card-footer setting-dialog-actions" });
+        const cancelBtn = el(
+          foot,
+          "button",
+          { type: "button", class: "btn btn-subtle", autofocus: danger },
+          cancelText,
+        );
+        const okBtn = el(
+          foot,
+          "button",
+          {
+            type: "button",
+            class: danger ? "btn btn-danger" : "btn btn-primary",
+            autofocus: !danger,
+          },
+          confirmText,
+        );
+        cancelBtn.onclick = () => {
+          dialog.close("cancel");
+        };
+        okBtn.onclick = () => {
+          dialog.close("ok");
+        };
+        dialog.onclose = () => {
+          const accepted = dialog.returnValue === "ok";
+          dialog.remove();
+          finish(accepted);
+        };
+        dialog.showModal();
+      });
+    }
+
+    async function requestClose() {
       if (
         (!tableDirty() && original === text) ||
-        confirm("未保存の変更を破棄して閉じますか？")
+        (await confirmDialog({
+          title: "未保存の変更を破棄して閉じる",
+          message: "保存していない変更があります。破棄して設定画面を閉じますか？",
+          confirmText: "破棄して閉じる",
+          danger: true,
+        }))
       )
         window.ipc.postMessage("exit");
     }
@@ -3466,8 +3617,16 @@
       return Boolean(tableBase && tableDraft !== tableBase.table);
     }
 
-    function discardTable() {
-      if (tableDirty() && !confirm("未保存の配列表の変更を破棄しますか？"))
+    async function discardTable() {
+      if (
+        tableDirty() &&
+        !(await confirmDialog({
+          title: "配列表の未保存の変更を破棄",
+          message: "配列表に未保存の変更があります。破棄して続行しますか？",
+          confirmText: "破棄して続行",
+          danger: true,
+        }))
+      )
         return false;
       tableBase = undefined;
       selectedCellKey = null;
@@ -3638,33 +3797,85 @@
       return el(parent, "span", { class: "badge" + (variant ? " badge-" + variant : "") }, textContent);
     }
 
-    function settingRow(parent, title, hint) {
+    function settingRow(parent, title, hint, controlId) {
       const row = el(parent, "div", { class: "setting-row" });
       const meta = el(row, "div", { class: "setting-meta" });
-      el(meta, "span", { class: "setting-label" }, title);
+      el(
+        meta,
+        controlId ? "label" : "span",
+        controlId ? { class: "setting-label", for: controlId } : { class: "setting-label" },
+        title,
+      );
       if (hint) el(meta, "span", { class: "setting-hint" }, hint);
       const control = el(row, "div", { class: "setting-control" });
       return { row, meta, control };
     }
 
     function selectField(parent, title, options, value, onChange, hint) {
-      const { row, meta, control } = settingRow(parent, title, hint);
-      const select = el(control, "select", { class: "select", "aria-label": title });
+      const controlId = nextControlId();
+      const { row, meta, control } = settingRow(parent, title, hint, controlId);
+      const select = el(control, "select", {
+        id: controlId,
+        class: "select",
+        "aria-label": title,
+      });
       for (const [v, name] of Array.isArray(options) ? options : Object.entries(options)) {
         select.add(new Option(name, v));
       }
       select.value = value;
-      select.onchange = () => {
-        onChange(select.value);
+      select.onchange = async () => {
+        if ((await onChange(select.value)) === false) return;
         check();
       };
       return { row, meta, control, select };
     }
 
+    function switchField(
+      parent,
+      title,
+      checked,
+      onChange,
+      { hint, onLabel = "有効", offLabel = "無効", showState = true, autoCheck = true } = {},
+    ) {
+      const controlId = nextControlId();
+      const { row, meta, control } = settingRow(parent, title, hint, controlId);
+      const sw = el(control, "label", { class: "switch" });
+      const input = el(sw, "input", {
+        id: controlId,
+        type: "checkbox",
+        role: "switch",
+        "aria-label": title,
+      });
+      input.checked = Boolean(checked);
+      el(sw, "span", { class: "switch-track" });
+      let stateEl = null;
+      const syncState = () => {
+        if (!stateEl) return;
+        stateEl.textContent = input.checked ? onLabel : offLabel;
+        stateEl.classList.toggle("is-on", input.checked);
+      };
+      if (showState) {
+        stateEl = el(control, "span", { class: "switch-state" });
+        syncState();
+      }
+      input.onchange = () => {
+        syncState();
+        onChange(input.checked);
+        if (autoCheck) check();
+      };
+      return { row, meta, control, input, stateEl, syncState };
+    }
+
     function inputField(parent, title, type, value, onChange, hint, extraClass = "") {
-      const { row, meta, control } = settingRow(parent, title, hint);
+      const controlId = nextControlId();
+      const { row, meta, control } = settingRow(parent, title, hint, controlId);
       const cls = "input " + (type === "number" ? "input-number" : "input-text") + (extraClass ? " " + extraClass : "");
-      const input = el(control, "input", { type, class: cls, "aria-label": title });
+      const input = el(control, "input", {
+        id: controlId,
+        type,
+        class: cls,
+        "aria-label": title,
+      });
       input.value = value;
       input.oninput = () => {
         onChange(input.value);
@@ -3687,7 +3898,8 @@
       onChange,
       { min = 0, max = 100, step = 1, unit = "%", hint = "" } = {},
     ) {
-      const { row, meta, control } = settingRow(parent, title, hint);
+      const controlId = nextControlId();
+      const { row, meta, control } = settingRow(parent, title, hint, controlId);
       control.classList.add("grow", "range-number-control");
 
       const rangeWrap = el(control, "div", { class: "range-wrap" });
@@ -3720,6 +3932,7 @@
 
       const numWrap = el(control, "div", { class: "range-number-box" });
       const input = el(numWrap, "input", {
+        id: controlId,
         type: "number",
         class: "input input-number range-number-input",
         min: String(min),
@@ -3805,7 +4018,7 @@
       return options;
     }
 
-    function writeOptions(
+    async function writeOptions(
       options,
       table = report.definition.table,
       baseline = report.definition,
@@ -3816,13 +4029,23 @@
       if (
         tableDirty() &&
         baseline === report.definition &&
-        !confirm("未保存の配列表の変更を破棄しますか？")
+        !(await confirmDialog({
+          title: "配列表の未保存の変更を破棄",
+          message: "配列表に未保存の変更があります。破棄して設定値のみ書き込みますか？",
+          confirmText: "破棄して書き込む",
+          danger: true,
+        }))
       )
         return;
       if (
         op === "write-definition" &&
         !confirmed &&
-        !confirm("定義ファイルに保存しますか？\n" + report.layout.path)
+        !(await confirmDialog({
+          title: "定義ファイルに保存",
+          message: "変更内容を定義ファイルへ保存して反映しますか？",
+          detail: report.layout.path,
+          confirmText: "保存する",
+        }))
       )
         return;
       waiting = true;
@@ -4522,11 +4745,19 @@
 
       const body = el(card, "div", { class: "card-body" });
       if (!id && !get("layout") && !get("profile")) {
-        el(body, "p", {}, "配列が登録されていません。定義ファイルを選び、保存して適用してください。");
-        const actions = el(body, "div", { class: "setting-control" });
-        el(actions, "button", { class: "btn btn-sm" }, "配列定義ファイルを選ぶ…").onclick =
+        const empty = el(card, "div", { class: "empty-state" });
+        body.remove();
+        el(empty, "strong", {}, "配列がまだ登録されていません");
+        el(
+          empty,
+          "span",
+          {},
+          "配列定義ファイルを選ぶか新しく作成し、「保存して適用」を押してください。",
+        );
+        const actions = el(empty, "div", { class: "empty-state-actions" });
+        el(actions, "button", { type: "button", class: "btn btn-sm btn-primary" }, "配列定義ファイルを選ぶ…").onclick =
           () => send("browse-add");
-        el(actions, "button", { class: "btn btn-sm btn-subtle" }, "新規作成…").onclick =
+        el(actions, "button", { type: "button", class: "btn btn-sm btn-subtle" }, "新規作成…").onclick =
           () => send("new-definition");
         return;
       }
@@ -4536,8 +4767,12 @@
         "登録済み配列",
         Object.fromEntries(choices.map((i) => [i, labelFor(i, choices)])),
         id,
-        (v) => {
-          if (discardTable()) put("active-layout", v);
+        async (v) => {
+          if (!(await discardTable())) {
+            layoutSelect.value = id;
+            return false;
+          }
+          put("active-layout", v);
         },
         "通知領域・メニューバーやショートカットでも順次切り替えできます。",
       );
@@ -4569,10 +4804,14 @@
       });
       el(defTop, "span", { class: "setting-label" }, "使用する定義ファイル");
       const defBtns = el(defTop, "div", { class: "setting-control" });
-      el(defBtns, "button", { class: "btn btn-sm" }, "定義ファイルを追加…").onclick =
-        () => discardTable() && send("browse-add");
-      el(defBtns, "button", { class: "btn btn-sm btn-subtle" }, "新規作成…").onclick =
-        () => discardTable() && send("new-definition");
+      el(defBtns, "button", { type: "button", class: "btn btn-sm" }, "定義ファイルを追加…").onclick =
+        async () => {
+          if (await discardTable()) send("browse-add");
+        };
+      el(defBtns, "button", { type: "button", class: "btn btn-sm btn-subtle" }, "新規作成…").onclick =
+        async () => {
+          if (await discardTable()) send("new-definition");
+        };
       const path = get("layout", id);
       el(defRow, "div", { class: "path-box" }, report?.layout?.path ?? (path || "（内蔵配列）"));
       showDefinitionIssue(defRow);
@@ -4593,9 +4832,11 @@
       el(
         replaceRow.control,
         "button",
-        { class: "btn btn-sm" },
+        { type: "button", class: "btn btn-sm" },
         "別のファイルを選択…",
-      ).onclick = () => discardTable() && send("browse-replace");
+      ).onclick = async () => {
+        if (await discardTable()) send("browse-replace");
+      };
 
       const dupRow = settingRow(
         mgmtBody,
@@ -4627,15 +4868,19 @@
         el(
           removeRow.control,
           "button",
-          { class: "btn btn-sm btn-danger" },
+          { type: "button", class: "btn btn-sm btn-danger" },
           "一覧から削除",
-        ).onclick = () => {
+        ).onclick = async () => {
+          if (!(await discardTable())) return;
           if (
-            !discardTable() ||
-            !confirm(
-              labelFor(id, ids) +
-                " とその打鍵設定を配列一覧から削除しますか？",
-            )
+            !(await confirmDialog({
+              title: "配列を一覧から削除",
+              message:
+                labelFor(id, ids) +
+                " とその打鍵設定を配列一覧から削除しますか？\n（定義ファイル自体は削除されません）",
+              confirmText: "一覧から削除",
+              danger: true,
+            }))
           )
             return;
           if (id) {
@@ -4675,12 +4920,15 @@
       const isCustomMap = !builtins.includes(currentMapVal.toLowerCase());
       const presetVal = isCustomMap ? "__custom__" : currentMapVal.toLowerCase();
 
+      const mapSelId = nextControlId();
       const presetRow = settingRow(
         mapBody,
         "キーボード種別",
         "この配列専用のキーマップを指定するか、全体設定（既定は JIS106）を使用します。",
+        mapSelId,
       );
       const mapSel = el(presetRow.control, "select", {
+        id: mapSelId,
         class: "select",
         "aria-label": "物理キーマップの種別",
       });
@@ -5572,8 +5820,16 @@
                 renderEditorAll();
               };
               el(head, "button", { type: "button", class: "btn btn-sm btn-danger" },
-                "変換表を削除").onclick = () => {
-                if (!confirm(`${formatPlaneLabel([header.key], true)} の変換表を削除しますか？`)) return;
+                "変換表を削除").onclick = async () => {
+                if (
+                  !(await confirmDialog({
+                    title: "変換表を削除",
+                    message: `${formatPlaneLabel([header.key], true)} の変換表を削除しますか？`,
+                    confirmText: "削除する",
+                    danger: true,
+                  }))
+                )
+                  return;
                 sec.entries = sec.entries.filter((entry) => !entries.includes(entry));
                 commitModel();
                 renderEditorAll();
@@ -5898,8 +6154,16 @@
                 title: `[${sec.name}] セクションを削除`,
               },
               "削除",
-            ).onclick = () => {
-              if (!confirm(`セクション [${sec.name}] を削除しますか？`)) return;
+            ).onclick = async () => {
+              if (
+                !(await confirmDialog({
+                  title: "セクションを削除",
+                  message: `セクション [${sec.name}] を削除しますか？`,
+                  confirmText: "削除する",
+                  danger: true,
+                }))
+              )
+                return;
               const removedName = sec.name;
               animateRemoveElement(secCard, 16, () => {
                 const curIdx = activeModel.sections.indexOf(sec);
@@ -6151,7 +6415,7 @@
                       style: { color: "var(--danger)", padding: "3px 8px" },
                     },
                     "面を削除",
-                  ).onclick = () => {
+                  ).onclick = async () => {
                     const label =
                       plane.modifiers.length > 0
                         ? formatPlaneLabel(plane.modifiers, plane.prefix)
@@ -6160,7 +6424,14 @@
                       ? sec.planes.filter((other) => other !== plane && startsWithPrefix(other, plane.modifiers))
                       : [];
                     const suffix = descendants.length ? `と子の前置シフト面 ${descendants.length} 件` : "";
-                    if (!confirm(`[${sec.name}] の ${label} ${suffix}を削除しますか？`))
+                    if (
+                      !(await confirmDialog({
+                        title: "シフト面を削除",
+                        message: `[${sec.name}] の ${label}${suffix ? " " + suffix : ""} を削除しますか？`,
+                        confirmText: "削除する",
+                        danger: true,
+                      }))
+                    )
                       return;
                     animateRemoveElement(planeBox, 14, () => {
                       sec.planes = sec.planes.filter((other) => other !== plane && !descendants.includes(other));
@@ -7500,7 +7771,14 @@
 
       const charCard = el(inner, "section", { class: "card" });
       const charHead = el(charCard, "div", { class: "card-header" });
-      el(charHead, "h2", { class: "card-title" }, "文字キーの動作");
+      const charHeadText = el(charHead, "div", { class: "card-header-text" });
+      el(charHeadText, "h2", { class: "card-title" }, "文字キーの動作");
+      el(
+        charHeadText,
+        "p",
+        { class: "card-subtitle" },
+        "文字キーを使った連続シフトや、キーを押し続けたときの反復動作を設定します。",
+      );
       const charBody = el(charCard, "div", { class: "card-body" });
 
       for (const [key, title, desc] of [
@@ -7537,15 +7815,28 @@
 
         const controls = el(item, "div", { class: "char-item-controls" });
         if (isEditing(setting)) {
-          const valSel = el(controls, "select", { class: "select", "aria-label": title + "の動作" });
-          valSel.add(new Option("有効", "true"));
-          valSel.add(new Option("無効", "false"));
-          valSel.value = value;
-          valSel.onchange = () => {
-            updateShift(setting, { [setting]: valSel.value });
+          const swWrap = el(controls, "label", { class: "switch-wrap" });
+          const sw = el(swWrap, "span", { class: "switch" });
+          const toggle = el(sw, "input", {
+            type: "checkbox",
+            role: "switch",
+            "aria-label": title + "の動作",
+          });
+          toggle.checked = value === "true";
+          el(sw, "span", { class: "switch-track" });
+          const stateText = el(
+            swWrap,
+            "span",
+            { class: "switch-state" + (toggle.checked ? " is-on" : "") },
+            enabledLabel(toggle.checked),
+          );
+          toggle.onchange = () => {
+            stateText.textContent = enabledLabel(toggle.checked);
+            stateText.classList.toggle("is-on", toggle.checked);
+            updateShift(setting, { [setting]: String(toggle.checked) });
             check();
           };
-          focusShiftInput(valSel);
+          focusShiftInput(toggle);
         }
         shiftActions(controls, setting, setting, baseLabel,
           title, { [setting]: value }, () => title, (_key, v) => enabledLabel(v));
@@ -7654,28 +7945,13 @@
         };
 
         if (!editing) {
-          if (!custom) {
-            const fields = thumbValues(slot, value);
-            for (const [field, [label, display]] of Object.entries(thumbFields)) {
-              const current = fields[prefix + "." + field];
-              const shown = current === undefined ? "適用なし" : display(current);
-              const { control } = settingRow(body, label);
-              const select = el(control, "select", {
-                class: "select",
-                disabled: true,
-                "aria-label": label,
-              });
-              select.add(new Option(shown, current ?? ""));
-            }
-          } else if (value.key !== "none") {
-            const summary = el(body, "dl", { class: "setting-summary-values" });
-            const fields = thumbValues(slot, value);
-            for (const [field, [label, display]] of Object.entries(thumbFields)) {
-              const setting = prefix + "." + field;
-              if (field === "key" || !Object.hasOwn(fields, setting)) continue;
-              el(summary, "dt", {}, label);
-              el(summary, "dd", {}, display(fields[setting]));
-            }
+          const summary = el(body, "dl", { class: "setting-summary-values" });
+          const fields = thumbValues(slot, value);
+          for (const [field, [label, display]] of Object.entries(thumbFields)) {
+            const setting = prefix + "." + field;
+            if (!Object.hasOwn(fields, setting)) continue;
+            el(summary, "dt", {}, label);
+            el(summary, "dd", {}, display(fields[setting]));
           }
           actions();
           continue;
@@ -7728,12 +8004,11 @@
             );
             if (issue?.field === "tap") tapSelect.setAttribute("aria-invalid", "true");
             if (draft.tap !== "none") {
-              selectField(
+              switchField(
                 body,
                 "単打の反復",
-                { false: "無効", true: "有効" },
-                draft.repeat,
-                (repeat) => update({ repeat }),
+                draft.repeat === "true",
+                (checked) => update({ repeat: String(checked) }),
               );
             }
           }
@@ -7743,26 +8018,36 @@
       }
     }
 
-    /* ==================== PAGE: STARTUP & IME ==================== */
+    /* ==================== PAGE: GENERAL & CONTROLS ==================== */
     function drawStartupPage() {
       const { inner } = pageFrame(
-        "起動・IME設定",
-        "IME の連携方式、起動時の状態、ログイン時の自動起動、および管理ショートカットを設定します。",
+        "一般・操作設定",
+        "起動時の状態、IME 連携、管理ショートカット、および配列ヘルプを設定します。",
       );
 
       // 1. General & IME card
       const card = el(inner, "section", { class: "card" });
       const head = el(card, "div", { class: "card-header" });
-      el(head, "h2", { class: "card-title" }, "IME 連携と起動動作");
+      const headText = el(head, "div", { class: "card-header-text" });
+      el(headText, "h2", { class: "card-title" }, "IME 連携と起動動作");
+      el(
+        headText,
+        "p",
+        { class: "card-subtitle" },
+        "起動時の動作や、日本語入力状態との連動方法を設定します。",
+      );
       const body = el(card, "div", { class: "card-body" });
 
-      selectField(
+      switchField(
         body,
         "起動時の変換状態",
-        { true: "有効", false: "一時停止" },
-        get("enabled") || "true",
-        (v) => put("enabled", v),
-        "次回起動時から反映されます。",
+        (get("enabled") || "true") === "true",
+        (checked) => put("enabled", String(checked)),
+        {
+          hint: "次回起動時から反映されます。",
+          onLabel: "有効",
+          offLabel: "一時停止",
+        },
       );
 
       if (!windows) {
@@ -7809,15 +8094,18 @@
         { class: startup ? "btn btn-sm btn-danger" : "btn btn-sm btn-subtle" },
         startup ? "登録を解除" : "自動起動に登録",
       );
-      startupBtn.onclick = () => {
+      startupBtn.onclick = async () => {
         if (text !== original)
           return message("先に設定を保存してください", "error");
         if (
-          confirm(
-            startup
+          await confirmDialog({
+            title: startup ? "自動起動の登録を解除" : "ログイン時の自動起動に登録",
+            message: startup
               ? "Kikyo2 の自動起動登録を解除しますか？"
               : "この設定ファイルで Kikyo2 を自動起動しますか？",
-          )
+            confirmText: startup ? "登録を解除" : "自動起動に登録",
+            danger: startup,
+          })
         )
           send(startup ? "disable" : "enable");
       };
@@ -7835,18 +8123,21 @@
       );
 
       const scBody = el(scCard, "div", { class: "card-body" });
-      function shortcutField(parent, key, label) {
+      function shortcutField(parent, key, label, onUpdate) {
         const value = get(key);
         const normalized =
           value === "true" ? "Ctrl+Alt+F11" : value === "false" ? "" : value;
+        const controlId = nextControlId();
         const row = settingRow(
           parent,
           label,
           key === "shortcut-layout-help"
             ? (windows ? "Ctrl・Alt・Win" : "Control・Option・Command") + " のいずれかを含むキーを設定します。"
             : undefined,
+          controlId,
         );
         const input = el(row.control, "input", {
+          id: controlId,
           type: "text",
           class: "input shortcut-input",
           value: normalized,
@@ -7855,28 +8146,39 @@
           "aria-label": label,
         });
         input.oninput = () => {
-          put(key, input.value.trim());
+          const next = input.value.trim();
+          put(key, next);
+          onUpdate?.(next);
           $("#save").disabled = false;
           message("未保存の変更があります（保存時に検証します）", "dirty");
         };
         const recordBtn = el(
           row.control,
           "button",
-          { class: "btn btn-sm btn-subtle" },
+          { type: "button", class: "btn btn-sm btn-subtle" },
           "キーを押して設定",
         );
         let waitingForKey = false;
-        recordBtn.onclick = () => {
-          waitingForKey = true;
-          recordBtn.textContent = "キー入力待機中…";
-          input.classList.add("recording");
-          input.focus();
-        };
-        input.onblur = () => {
+        const stopRecording = () => {
           waitingForKey = false;
           recordBtn.textContent = "キーを押して設定";
           input.classList.remove("recording");
         };
+        recordBtn.onmousedown = (e) => {
+          if (waitingForKey) e.preventDefault();
+        };
+        recordBtn.onclick = () => {
+          if (waitingForKey) {
+            stopRecording();
+            input.blur();
+            return;
+          }
+          waitingForKey = true;
+          recordBtn.textContent = "入力待ち…（Escで中止）";
+          input.classList.add("recording");
+          input.focus();
+        };
+        input.onblur = stopRecording;
         input.onkeydown = (e) => {
           if (!waitingForKey) return;
           e.preventDefault();
@@ -7904,12 +8206,13 @@
           input.blur();
           check();
         };
-        el(row.control, "button", { class: "btn btn-sm btn-ghost" }, "解除").onclick =
+        el(row.control, "button", { type: "button", class: "btn btn-sm btn-ghost" }, "解除").onclick =
           () => {
             input.value = "";
             input.dispatchEvent(new Event("input"));
             check();
           };
+        return { row, input };
       }
       for (const [key, label] of [
         ["shortcut-settings", "設定を開く"],
@@ -7922,29 +8225,63 @@
         const enabledKey = "layout-help-enabled";
         const configured = get(enabledKey);
         const shortcut = get("shortcut-layout-help");
+        const initialEnabled = configured
+          ? configured === "true"
+          : Boolean(shortcut && shortcut !== "false");
         const card = el(inner, "section", { class: "card" });
         const header = el(card, "div", { class: "card-header" });
-        el(header, "h2", { class: "card-title" }, "配列ヘルプ");
+        const headText = el(header, "div", { class: "card-header-text" });
+        el(headText, "h2", { class: "card-title" }, "配列ヘルプ");
+        el(
+          headText,
+          "p",
+          { class: "card-subtitle" },
+          "ホットキーを押して文字を入力すると、現在の配列での入力方法をカーソル付近に表示します。",
+        );
         const body = el(card, "div", { class: "card-body" });
-        const row = settingRow(body, "配列ヘルプを使う");
-        const enabled = el(row.control, "input", {
-          type: "checkbox",
-          "aria-label": "配列ヘルプを使う",
-        });
-        enabled.checked = configured ? configured === "true" : Boolean(shortcut && shortcut !== "false");
-        const fields = el(body, "fieldset", { class: "layout-help-fields", "aria-label": "配列ヘルプの設定" });
-        fields.disabled = !enabled.checked;
-        enabled.onchange = () => {
-          fields.disabled = !enabled.checked;
-          put(enabledKey, String(enabled.checked));
-          check();
+        let fields;
+        let shortcutWarning;
+        let shortcutInput;
+        const syncShortcutWarning = () => {
+          if (!shortcutWarning || !shortcutInput) return;
+          const missing = enabled.checked && !shortcutInput.value.trim();
+          shortcutWarning.hidden = !missing;
         };
-        shortcutField(fields, "shortcut-layout-help", "ホットキー");
+        const { input: enabled } = switchField(
+          body,
+          "配列ヘルプを使う",
+          initialEnabled,
+          (checked) => {
+            fields.disabled = !checked;
+            put(enabledKey, String(checked));
+            syncShortcutWarning();
+            check();
+          },
+          { autoCheck: false },
+        );
+        shortcutWarning = el(
+          body,
+          "p",
+          { class: "inline-warning", role: "status", hidden: true },
+          "ホットキーが未設定のため、このままでは配列ヘルプを呼び出せません。下の「ホットキー」を設定してください。",
+        );
+        fields = el(body, "fieldset", {
+          class: "layout-help-fields",
+          "aria-label": "配列ヘルプの設定",
+        });
+        fields.disabled = !enabled.checked;
+        ({ input: shortcutInput } = shortcutField(
+          fields,
+          "shortcut-layout-help",
+          "ホットキー",
+          syncShortcutWarning,
+        ));
+        syncShortcutWarning();
         const positionKey = "layout-help-position";
         const durationKey = "layout-help-duration-ms";
         selectField(
           fields,
-          "配列ヘルプの表示位置",
+          "表示位置",
           { above: "カーソルの上", below: "カーソルの下", right: "カーソルの右", left: "カーソルの左" },
           get(positionKey) || "above",
           (value) => put(positionKey, value),
@@ -7952,16 +8289,26 @@
         );
         const { input } = inputField(
           fields,
-          "配列ヘルプの表示時間（ミリ秒）",
+          "表示時間（ミリ秒）",
           "number",
           get(durationKey) || "2200",
-          (value) => put(durationKey, value),
-          "検索結果が表示される時間です。1000 ミリ秒で 1 秒です。",
+          (value) => put(durationKey, value.trim()),
+          "検索結果が表示される時間です。1000 ミリ秒で 1 秒です（既定: 2200）。",
         );
+        input.required = true;
         input.min = "1";
         input.step = "1";
         input.onblur = () => {
-          if (input.value === "") input.value = "2200";
+          if (input.value.trim() === "") {
+            input.value = "2200";
+            put(durationKey, "");
+            const dirty = original !== text;
+            $("#save").disabled = !dirty;
+            message(
+              dirty ? "未保存の変更があります（保存時に検証します）" : "",
+              dirty ? "dirty" : "",
+            );
+          }
         };
       }
     }
@@ -8044,6 +8391,7 @@
           const sw = el(row, "label", { class: "switch" });
           const toggle = el(sw, "input", {
             type: "checkbox",
+            role: "switch",
             checked: !item.disabled,
             "aria-label": item.label + " を有効にする",
           });
@@ -8660,6 +9008,7 @@
       const sw = el(swWrap, "span", { class: "switch" });
       const enabledCb = el(sw, "input", {
         type: "checkbox",
+        role: "switch",
         checked: Boolean(statistics.enabled),
         "aria-label": "入力統計の集計を有効にする",
       });
@@ -8708,9 +9057,16 @@
         send("statistics-read");
       el(right, "button", { class: "btn btn-sm btn-subtle" }, "JSON 書き出し").onclick =
         () => send("statistics-export");
-      el(right, "button", { class: "btn btn-sm btn-danger" }, "統計を消去").onclick =
-        () => {
-          if (confirm("すべての配列の統計データを消去しますか？この操作は取り消せません。"))
+      el(right, "button", { type: "button", class: "btn btn-sm btn-danger" }, "統計を消去").onclick =
+        async () => {
+          if (
+            await confirmDialog({
+              title: "統計データを消去",
+              message: "すべての配列の統計データを消去しますか？\nこの操作は取り消せません。",
+              confirmText: "消去する",
+              danger: true,
+            })
+          )
             send("statistics-clear");
         };
 
@@ -9063,20 +9419,33 @@
       }
 
       if (statistics.diagnosticReady) {
-        el(traceBody, "p", { class: "hint-note" },
-          "保存するJSONには打鍵、予定出力、実際に使った配列表と判定設定、OS側の処理結果が含まれます。ログと追記内容を確認してから共有してください。");
+        const notesWrap = el(traceBody, "div", { class: "diagnostic-notes" });
+        el(
+          notesWrap,
+          "p",
+          { class: "hint-note" },
+          "保存する JSON には打鍵、予定出力、実際に使った配列表と判定設定、OS 側の処理結果が含まれます。ログと追記内容を確認してから共有してください。",
+        );
         for (const [key, caption] of [
           ["expected", "期待した結果（任意）"],
           ["actual", "実際の結果（任意）"],
           ["reproduction", "再現手順（任意）"],
         ]) {
-          const label = el(traceBody, "label");
-          el(label, "span", {}, caption);
-          const field = el(label, "textarea", { class: "textarea", rows: 2, maxlength: 4000 });
+          const fieldId = nextControlId();
+          const fieldWrap = el(notesWrap, "div", { class: "form-field" });
+          el(fieldWrap, "label", { for: fieldId }, caption);
+          const field = el(fieldWrap, "textarea", {
+            id: fieldId,
+            class: "textarea",
+            rows: 2,
+            maxlength: 4000,
+          });
           field.value = diagnosticNotes[key];
-          field.oninput = () => { diagnosticNotes[key] = field.value; };
+          field.oninput = () => {
+            diagnosticNotes[key] = field.value;
+          };
         }
-        el(traceControls, "button", { class: "btn btn-sm btn-primary" }, "診断レポートを保存")
+        el(traceControls, "button", { type: "button", class: "btn btn-sm btn-primary" }, "診断レポートを保存")
           .onclick = () => window.ipc.postMessage(JSON.stringify({ op: "diagnostic-save", notes: diagnosticNotes }));
       } else if (statistics.diagnosticFinished) {
         el(traceBody, "p", { class: "hint-note" }, "記録を保存できませんでした。Kikyo2 の常駐を確認して、もう一度記録してください。");
@@ -9107,12 +9476,13 @@
       const card = el(inner, "section", { class: "card" });
       const head = el(card, "div", { class: "card-header" });
       const headText = el(head, "div", { class: "card-header-text" });
-      el(headText, "h2", { class: "card-title" }, "settings.ini");
+      const headTitle = el(headText, "h2", { class: "card-title" }, "settings.ini");
+      const modeBadge = makeBadge(headTitle, "閲覧専用");
+      modeBadge.setAttribute("role", "status");
       el(headText, "p", { class: "card-subtitle" }, settingsPath);
       const editButton = el(head, "button", { type: "button", class: "btn btn-sm" }, "編集");
 
       const body = el(card, "div", { class: "card-body-pad" });
-      const mode = el(body, "p", { class: "setting-hint", role: "status" }, "閲覧専用");
       const editor = el(body, "textarea", {
         class: "textarea textarea-ini",
         readOnly: true,
@@ -9120,17 +9490,22 @@
         "aria-label": "設定ファイル",
       });
       editor.value = text;
-      editButton.onclick = () => {
+      editButton.onclick = async () => {
         if (
           editor.readOnly &&
-          !confirm(
-            "INI の直接編集はメンテナンス用です。設定に不整合が生じると、桔梗が正常に動作しなくなることがあります。一部の変更は桔梗の再起動後に反映されます。\n\nリスクを理解したうえで編集を開始しますか？",
-          )
+          !(await confirmDialog({
+            title: "INI ファイルを直接編集する",
+            message:
+              "INI の直接編集はメンテナンス用です。設定に不整合が生じると、桔梗が正常に動作しなくなることがあります。一部の変更は桔梗の再起動後に反映されます。\n\nリスクを理解したうえで編集を開始しますか？",
+            confirmText: "編集を開始",
+            danger: true,
+          }))
         )
           return;
         editor.readOnly = !editor.readOnly;
         editButton.textContent = editor.readOnly ? "編集" : "編集を終了";
-        mode.textContent = editor.readOnly ? "閲覧専用" : "編集中";
+        modeBadge.textContent = editor.readOnly ? "閲覧専用" : "編集中";
+        modeBadge.className = "badge" + (editor.readOnly ? "" : " badge-warning");
         if (!editor.readOnly) editor.focus();
       };
       editor.oninput = () => {
@@ -9421,9 +9796,9 @@
 
     $("#save").onclick = () => {
       if (!waiting) {
-        const invalidTiming = main.querySelector(".timing-page input:invalid");
-        if (invalidTiming) {
-          invalidTiming.reportValidity();
+        const invalidInput = main.querySelector("input:invalid");
+        if (invalidInput) {
+          invalidInput.reportValidity();
           return;
         }
         if (original === text) {
@@ -9437,10 +9812,15 @@
       }
     };
 
-    $("#reload").onclick = () => {
+    $("#reload").onclick = async () => {
       if (
         (!tableDirty() && original === text) ||
-        confirm("未保存の変更を破棄して読み込みますか？")
+        (await confirmDialog({
+          title: "未保存の変更を破棄して再読込",
+          message: "保存していない変更があります。破棄して設定ファイルを読み込み直しますか？",
+          confirmText: "破棄して再読込",
+          danger: true,
+        }))
       )
         send("load");
     };

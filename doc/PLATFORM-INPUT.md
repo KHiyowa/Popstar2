@@ -18,7 +18,7 @@ Windows は通知領域の桔梗を左クリック、macOS はメニューバー
 ## 初回起動と配列の登録
 
 - INI が空か配列指定がない場合は、登録ゼロの状態で起動し、通常のキー入力をそのまま通す。INI が存在しない場合も同じ状態から始める。配列が使えない状態で起動すると設定画面が開き、登録ゼロの場合は「配列定義ファイルを選ぶ」を表示する。
-- 「配列定義ファイルを選ぶ」から、配布物の `layout` や任意のフォルダーにある `.kky` を選んで登録できる。定義を追加して「保存して適用」を押すと検証し、選択した配列を常駐中に適用する。
+- 「配列定義ファイルを選ぶ」から、配布物の `layout`（macOS は `~/Library/Application Support/Kikyo2/layout`）や任意のフォルダーにある `.kky` を選んで登録できる。定義を追加して「保存して適用」を押すと検証し、選択した配列を常駐中に適用する。
 - 最後の登録を削除して保存すると通常のキー入力に戻る。再起動後も登録ゼロを維持し、設定画面から追加できる。
 - 登録済みのファイルが見つからないときは、その登録に元のパスを残し、設定画面から定義ファイルを選び直せる。
 - 以前のバージョンが初期登録した4件も、INI に保存済みの登録として引き継ぐ。不要な登録は配列一覧から削除できる。
@@ -77,7 +77,7 @@ PowerShell から設定ファイルを指定して登録する。設定ファイ
 
 ## macOS 常駐試作
 
-macOS 上で `cargo build -p kikyo2 --release` を実行する。試作の起動コマンドは `./target/release/kikyo2`。初回は `./target/release/kikyo2 --request-permissions` でアクセスを要求し、「システム設定」→「プライバシーとセキュリティ」でアクセシビリティと入力監視の両方を許可してから再起動する。Ctrl+C で終了する。 [CGEventTapCreate](https://developer.apple.com/documentation/coregraphics/cgevent/tapcreate%28tap%3Aplace%3Aoptions%3Aeventsofinterest%3Acallback%3Auserinfo%3A%29?changes=la_6_5_8_2&language=objc) · [Quartz Event Services](https://developer.apple.com/documentation/coregraphics/quartz-event-services?changes=_11&language=objc)
+macOS 上で `cargo build -p kikyo2 --release` を実行する。試作の起動コマンドは `./target/release/kikyo2`。初回は `./target/release/kikyo2 --request-permissions` を実行すると、不足している権限の設定画面が開く。アクセシビリティと入力監視の両方を許可するまで繰り返し、Kikyo2 を再起動する。Ctrl+C で終了する。 [CGEventTapCreate](https://developer.apple.com/documentation/coregraphics/cgevent/tapcreate%28tap%3Aplace%3Aoptions%3Aeventsofinterest%3Acallback%3Auserinfo%3A%29?changes=la_6_5_8_2&language=objc) · [Quartz Event Services](https://developer.apple.com/documentation/coregraphics/quartz-event-services?changes=_11&language=objc)
 
 ```ini
 profile=naginata-horizontal

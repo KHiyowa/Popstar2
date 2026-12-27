@@ -27,14 +27,59 @@ pub(crate) fn create_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     result
 }
 
+#[cfg(target_os = "macos")]
+fn user_data_dir() -> Result<PathBuf> {
+    Ok(std::env::home_dir()
+        .ok_or("home unavailable")?
+        .join("Library/Application Support/Kikyo2"))
+}
+
+#[cfg(target_os = "macos")]
+fn install_sample_files(dir: &Path) -> Result<()> {
+    let marker = dir.join(".samples-installed");
+    if marker.try_exists()? {
+        return Ok(());
+    }
+    let executable = std::env::current_exe()?;
+    let Some(contents) = executable.parent().and_then(Path::parent) else {
+        return Ok(());
+    };
+    if !contents.join("Info.plist").is_file() {
+        return Ok(());
+    }
+    for folder in ["layout", "map"] {
+        let destination = dir.join(folder);
+        fs::create_dir_all(&destination)?;
+        for entry in fs::read_dir(contents.join("Resources").join(folder))? {
+            let entry = entry?;
+            if !entry.file_type()?.is_file() {
+                continue;
+            }
+            let target = destination.join(entry.file_name());
+            if !target.try_exists()? {
+                match create_new(&target, &fs::read(entry.path())?) {
+                    Ok(()) => (),
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => (),
+                    Err(error) => return Err(error.into()),
+                }
+            }
+        }
+    }
+    match create_new(&marker, b"") {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
 pub fn default_path() -> Result<PathBuf> {
     #[cfg(windows)]
     let dir =
         PathBuf::from(std::env::var_os("APPDATA").ok_or("APPDATA unavailable")?).join("Kikyo2");
     #[cfg(target_os = "macos")]
-    let dir = std::env::home_dir()
-        .ok_or("home unavailable")?
-        .join("Library/Application Support/Kikyo2");
+    let dir = user_data_dir()?;
+    #[cfg(target_os = "macos")]
+    install_sample_files(&dir)?;
     let path = dir.join("settings.ini");
     if path.try_exists()? {
         return Ok(path);
@@ -564,7 +609,13 @@ fn choose_file(
     save: bool,
     diagnostic_dir: Option<&Path>,
 ) -> Result<Option<PathBuf>> {
-    let dialog = rfd::FileDialog::new();
+    let mut dialog = rfd::FileDialog::new();
+    if diagnostic_dir.is_none()
+        && let Ok(dir) = user_data_dir()
+        && dir.join("layout").is_dir()
+    {
+        dialog = dialog.set_directory(dir.join("layout"));
+    }
     let dialog = match parent {
         Some(window) => dialog.set_parent(window),
         None => dialog,

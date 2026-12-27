@@ -15,6 +15,7 @@ pub(crate) fn supports_virtual_thumb(key: kikyo_core::Key) -> bool {
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, RwLock};
@@ -934,6 +935,63 @@ pub(crate) fn parse_selection(text: &str) -> Result<Selection, Box<dyn std::erro
 
 pub(crate) mod startup;
 mod tray;
+#[derive(Clone, Copy)]
+enum PermissionPane {
+    Accessibility,
+    InputMonitoring,
+}
+
+fn missing_permission() -> Option<PermissionPane> {
+    unsafe {
+        if !AXIsProcessTrusted() || !CGPreflightPostEventAccess() {
+            Some(PermissionPane::Accessibility)
+        } else if !CGPreflightListenEventAccess() {
+            Some(PermissionPane::InputMonitoring)
+        } else {
+            None
+        }
+    }
+}
+
+fn open_permission_settings(pane: Option<PermissionPane>) -> std::io::Result<()> {
+    const PRIVACY: &str = "x-apple.systempreferences:com.apple.preference.security";
+    let anchor = match pane {
+        Some(PermissionPane::Accessibility) => "Privacy_Accessibility",
+        Some(PermissionPane::InputMonitoring) => "Privacy_ListenEvent",
+        None => "Privacy",
+    };
+    for url in [format!("{PRIVACY}?{anchor}"), PRIVACY.to_owned()] {
+        if Command::new("/usr/bin/open").arg(url).status()?.success() {
+            return Ok(());
+        }
+    }
+    Err(std::io::Error::other(
+        "could not open macOS privacy settings",
+    ))
+}
+
+fn request_permissions(pane: PermissionPane) -> std::io::Result<()> {
+    // Request from the resident process, which owns the event tap.
+    unsafe {
+        match pane {
+            PermissionPane::Accessibility => {
+                if !AXIsProcessTrusted() {
+                    request_accessibility_access();
+                } else if !CGPreflightPostEventAccess() {
+                    CGRequestPostEventAccess();
+                }
+            }
+            PermissionPane::InputMonitoring => {
+                if !CGPreflightListenEventAccess() {
+                    CGRequestListenEventAccess();
+                }
+            }
+        }
+    }
+    // macOS can suppress a repeated permission prompt.
+    open_permission_settings(Some(pane))
+}
+
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if let [command, path, on] = args.as_slice()
@@ -948,11 +1006,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     if args == [OsStr::new("--request-permissions")] {
-        let listening = unsafe { CGRequestListenEventAccess() };
-        let posting = unsafe { CGRequestPostEventAccess() };
-        if listening && posting && unsafe { AXIsProcessTrusted() } {
+        let Some(pane) = missing_permission() else {
             return Ok(());
-        }
+        };
+        request_permissions(pane)?;
         return Err("enable Kikyo2 under Accessibility and Input Monitoring in System Settings, then restart".into());
     }
     crate::legacy_startup::check()?;
@@ -979,9 +1036,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         Err(error) => return Err(error.into()),
     };
-    let permissions = unsafe {
-        AXIsProcessTrusted() && CGPreflightListenEventAccess() && CGPreflightPostEventAccess()
-    };
+    let permissions = missing_permission().is_none();
     let (initial, planes, needs_settings) = crate::profile::LiveSnapshot::initial(
         &config.selection,
         path.as_deref(),
@@ -1079,6 +1134,15 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 tray::Action::Select(id) => updates.request_select(id),
                 tray::Action::Reload => updates.request_reload(),
+                tray::Action::RequestPermissions(pane) => {
+                    let result = match pane.or_else(missing_permission) {
+                        Some(pane) => request_permissions(pane),
+                        None => open_permission_settings(None),
+                    };
+                    if let Err(error) = result {
+                        eprintln!("Kikyo2 permissions: {error}");
+                    }
+                }
             }
         }
         if let Some(Ok(update)) = updates.latest() {
