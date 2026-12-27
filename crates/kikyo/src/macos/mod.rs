@@ -934,23 +934,47 @@ pub(crate) fn parse_selection(text: &str) -> Result<Selection, Box<dyn std::erro
 }
 
 pub(crate) mod startup;
+mod permission_guide;
 mod tray;
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PermissionPane {
     Accessibility,
     InputMonitoring,
 }
 
-fn missing_permission() -> Option<PermissionPane> {
-    unsafe {
-        if !AXIsProcessTrusted() || !CGPreflightPostEventAccess() {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct PermissionStatus {
+    accessibility: bool,
+    input_monitoring: bool,
+}
+
+impl PermissionStatus {
+    fn all_granted(self) -> bool {
+        self.accessibility && self.input_monitoring
+    }
+
+    fn missing_pane(self) -> Option<PermissionPane> {
+        if !self.accessibility {
             Some(PermissionPane::Accessibility)
-        } else if !CGPreflightListenEventAccess() {
+        } else if !self.input_monitoring {
             Some(PermissionPane::InputMonitoring)
         } else {
             None
         }
     }
+}
+
+fn permission_status() -> PermissionStatus {
+    unsafe {
+        PermissionStatus {
+            accessibility: AXIsProcessTrusted() && CGPreflightPostEventAccess(),
+            input_monitoring: CGPreflightListenEventAccess(),
+        }
+    }
+}
+
+fn missing_permission() -> Option<PermissionPane> {
+    permission_status().missing_pane()
 }
 
 fn open_permission_settings(pane: Option<PermissionPane>) -> std::io::Result<()> {
@@ -1036,7 +1060,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         Err(error) => return Err(error.into()),
     };
-    let permissions = missing_permission().is_none();
+    let initial_permissions = permission_status();
+    let permissions = initial_permissions.all_granted();
     let (initial, planes, needs_settings) = crate::profile::LiveSnapshot::initial(
         &config.selection,
         path.as_deref(),
@@ -1046,6 +1071,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let path = path.ok_or("missing settings path")?;
     state.typing.start_statistics(&path);
     let tray = tray::Tray::start(&path, state.settings.enabled, permissions)?;
+    tray.set_permission_status(initial_permissions);
     tray.set_layout_label(&initial.layout_label);
     if needs_settings {
         tray.open_settings();
@@ -1106,7 +1132,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     eprintln!("Kikyo2 running. Ctrl+C to stop.");
     let mut source_id = input_source();
-    let mut permissions_granted = permissions;
+    let mut current_permissions = initial_permissions;
     let mut next_probe = Instant::now();
     let mut next_permission_probe = next_probe;
     let mut help_popup = help_popup::Popup::default();
@@ -1137,13 +1163,20 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 tray::Action::Select(id) => updates.request_select(id),
                 tray::Action::Reload => updates.request_reload(),
                 tray::Action::RequestPermissions(pane) => {
-                    let result = match pane.or_else(missing_permission) {
+                    let status = permission_status();
+                    if status != current_permissions {
+                        tray.set_permission_status(status);
+                        current_permissions = status;
+                    }
+                    let target = pane.or_else(|| status.missing_pane());
+                    let result = match target {
                         Some(pane) => request_permissions(pane),
                         None => open_permission_settings(None),
                     };
                     if let Err(error) = result {
                         eprintln!("Kikyo2 permissions: {error}");
                     }
+                    tray.show_permission_guide(target, status);
                 }
             }
         }
@@ -1163,10 +1196,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         if now >= next_permission_probe {
             next_permission_probe = now + Duration::from_secs(1);
-            let granted = missing_permission().is_none();
-            if granted != permissions_granted {
-                tray.set_permissions_granted(granted);
-                permissions_granted = granted;
+            let status = permission_status();
+            if status != current_permissions {
+                tray.set_permission_status(status);
+                current_permissions = status;
             }
         }
         let target = current_target(&state.settings, &shared, state.invalid_before);

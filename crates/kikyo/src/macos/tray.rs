@@ -18,7 +18,8 @@ use tray_icon::{
 
 use crate::profile::{RegisteredLayout, tray_layouts, valid_id};
 
-use super::PermissionPane;
+use super::permission_guide::{GuideAction, PermissionGuide};
+use super::{PermissionPane, PermissionStatus};
 
 pub(super) enum Action {
     Toggle,
@@ -98,16 +99,26 @@ impl Tray {
         }
     }
 
-    pub fn set_permissions_granted(&self, granted: bool) {
+    pub fn set_permission_status(&self, status: PermissionStatus) {
         if let Some(requests) = &self.requests {
-            let _ = requests.send(
-                if granted {
-                    "permissions-granted"
-                } else {
-                    "permissions-missing"
-                }
-                .into(),
-            );
+            let _ = requests.send(format!(
+                "permissions-status {} {}",
+                status.accessibility, status.input_monitoring
+            ));
+        }
+    }
+
+    pub fn show_permission_guide(&self, pane: Option<PermissionPane>, status: PermissionStatus) {
+        if let Some(requests) = &self.requests {
+            let pane_name = match pane {
+                Some(PermissionPane::Accessibility) => "accessibility",
+                Some(PermissionPane::InputMonitoring) => "input-monitoring",
+                None => "privacy",
+            };
+            let _ = requests.send(format!(
+                "permission-guide {pane_name} {} {}",
+                status.accessibility, status.input_monitoring
+            ));
         }
     }
 
@@ -133,10 +144,33 @@ impl Drop for Tray {
 enum EventCommand {
     Menu(MenuEvent),
     Enabled(bool),
-    PermissionsGranted(bool),
+    PermissionsStatus(PermissionStatus),
+    ShowPermissionGuide(Option<PermissionPane>, PermissionStatus),
+    GuideAction(GuideAction),
     Layout(String),
     Settings,
     Exit,
+}
+
+fn parse_permission_status(acc: &str, input: &str) -> Option<PermissionStatus> {
+    let parse_bool = |value| match value {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
+    };
+    Some(PermissionStatus {
+        accessibility: parse_bool(acc)?,
+        input_monitoring: parse_bool(input)?,
+    })
+}
+
+fn parse_permission_pane(name: &str) -> Option<Option<PermissionPane>> {
+    match name {
+        "accessibility" => Some(Some(PermissionPane::Accessibility)),
+        "input-monitoring" => Some(Some(PermissionPane::InputMonitoring)),
+        "privacy" => Some(None),
+        _ => None,
+    }
 }
 
 pub fn run(
@@ -153,8 +187,40 @@ pub fn run(
                 "enabled" => EventCommand::Enabled(true),
                 "paused" => EventCommand::Enabled(false),
                 "settings" => EventCommand::Settings,
-                "permissions-granted" => EventCommand::PermissionsGranted(true),
-                "permissions-missing" => EventCommand::PermissionsGranted(false),
+                "permissions-granted" => EventCommand::PermissionsStatus(PermissionStatus {
+                    accessibility: true,
+                    input_monitoring: true,
+                }),
+                "permissions-missing" => EventCommand::PermissionsStatus(PermissionStatus {
+                    accessibility: false,
+                    input_monitoring: false,
+                }),
+                _ if line.starts_with("permissions-status ") => {
+                    let mut parts = line["permissions-status ".len()..].split_whitespace();
+                    let (Some(acc), Some(input), None) =
+                        (parts.next(), parts.next(), parts.next())
+                    else {
+                        continue;
+                    };
+                    let Some(status) = parse_permission_status(acc, input) else {
+                        continue;
+                    };
+                    EventCommand::PermissionsStatus(status)
+                }
+                _ if line.starts_with("permission-guide ") => {
+                    let mut parts = line["permission-guide ".len()..].split_whitespace();
+                    let (Some(pane), Some(acc), Some(input), None) =
+                        (parts.next(), parts.next(), parts.next(), parts.next())
+                    else {
+                        continue;
+                    };
+                    let (Some(pane), Some(status)) =
+                        (parse_permission_pane(pane), parse_permission_status(acc, input))
+                    else {
+                        continue;
+                    };
+                    EventCommand::ShowPermissionGuide(pane, status)
+                }
                 _ if line.starts_with("layout ") => {
                     let Ok(label) = serde_json::from_str(&line["layout ".len()..]) else {
                         continue;
@@ -230,8 +296,11 @@ pub fn run(
         .with_icon(status_icon(enabled))
         .with_tooltip(tooltip(enabled))
         .build()?;
+    let guide_proxy = events.create_proxy();
     let mut panel = Some(crate::settings::Panel::new(path.clone()));
+    let mut permission_guide = PermissionGuide::new();
     let mut current_enabled = enabled;
+    let mut permissions_item_visible = !permissions_granted;
     let request = crate::resident_instance::ResidentInstance::focus_request_path()?;
     let mut check = Instant::now();
     let before_layouts = PredefinedMenuItem::separator();
@@ -242,6 +311,7 @@ pub fn run(
         let now = Instant::now();
         if now >= check {
             check = now + Duration::from_millis(250);
+            permission_guide.tick();
             let registered = tray_layouts(&path);
             if !layouts.iter().map(|(layout, _)| layout).eq(&registered) {
                 if !layouts.is_empty() {
@@ -310,16 +380,37 @@ pub fn run(
                         panel.set_layout_label(label.into());
                     }
                 }
-                EventCommand::PermissionsGranted(granted) => {
-                    let result = if granted {
-                        menu.remove(&permissions)
-                    } else {
-                        menu.insert(&permissions, menu.items().len() - 2)
-                    };
-                    if let Err(error) = result {
-                        eprintln!("Kikyo2 permissions menu: {error}");
+                EventCommand::PermissionsStatus(status) => {
+                    let want_visible = !status.all_granted();
+                    if want_visible != permissions_item_visible {
+                        let result = if want_visible {
+                            menu.insert(&permissions, menu.items().len() - 2)
+                        } else {
+                            menu.remove(&permissions)
+                        };
+                        match result {
+                            Ok(()) => permissions_item_visible = want_visible,
+                            Err(error) => eprintln!("Kikyo2 permissions menu: {error}"),
+                        }
                     }
+                    permission_guide.update_status(status);
                 }
+                EventCommand::ShowPermissionGuide(pane, status) => {
+                    let proxy = guide_proxy.clone();
+                    permission_guide.show(pane, status, move |action| {
+                        let _ = proxy.send_event(EventCommand::GuideAction(action));
+                    });
+                }
+                EventCommand::GuideAction(action) => match action {
+                    GuideAction::Close => permission_guide.close(),
+                    GuideAction::RevealInFinder => permission_guide.reveal_in_finder(),
+                    GuideAction::OpenPane(PermissionPane::Accessibility) => {
+                        println!("accessibility");
+                    }
+                    GuideAction::OpenPane(PermissionPane::InputMonitoring) => {
+                        println!("input-monitoring");
+                    }
+                },
                 EventCommand::Enabled(next) => {
                     current_enabled = next;
                     toggle.set_text(label(next));
@@ -356,6 +447,7 @@ pub fn run(
                     }
                 }
                 EventCommand::Menu(_) | EventCommand::Exit => {
+                    permission_guide.close();
                     drop(panel.take());
                     *flow = ControlFlow::Exit
                 }

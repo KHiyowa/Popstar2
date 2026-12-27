@@ -2,7 +2,7 @@
 [Setup]
 AppId=Kikyo2
 AppName=Kikyo2
-AppVersion=0.1.5
+AppVersion=0.1.6
 AppPublisher=forestail
 AppPublisherURL=https://github.com/forestail/Kikyo2
 DefaultDirName={localappdata}\Programs\Kikyo2

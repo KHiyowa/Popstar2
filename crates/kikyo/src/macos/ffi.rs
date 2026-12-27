@@ -53,6 +53,31 @@ unsafe extern "C" {
     fn CFStringGetMaximumSizeForEncoding(length: isize, encoding: u32) -> isize;
     fn CFStringGetTypeID() -> usize;
     pub(super) fn CFGetTypeID(value: Ref) -> usize;
+    fn CFArrayGetCount(array: Ref) -> isize;
+    fn CFArrayGetValueAtIndex(array: Ref, index: isize) -> Ref;
+    fn CFDictionaryGetValue(dict: Ref, key: Ref) -> Ref;
+    fn CFNumberGetValue(number: Ref, number_type: isize, value_ptr: *mut c_void) -> bool;
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct CgPoint {
+    x: f64,
+    y: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct CgSize {
+    width: f64,
+    height: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct CgRect {
+    origin: CgPoint,
+    size: CgSize,
 }
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -61,6 +86,8 @@ unsafe extern "C" {
     pub(super) fn CGPreflightPostEventAccess() -> bool;
     pub(super) fn CGRequestListenEventAccess() -> bool;
     pub(super) fn CGRequestPostEventAccess() -> bool;
+    fn CGWindowListCopyWindowInfo(option: u32, relative_to_window: u32) -> Ref;
+    fn CGRectMakeWithDictionaryRepresentation(dict: Ref, rect: *mut CgRect) -> bool;
     pub(super) fn CGEventTapCreate(
         location: u32,
         placement: u32,
@@ -178,4 +205,69 @@ pub(super) fn request_accessibility_access() {
             AXIsProcessTrustedWithOptions(options.as_ptr());
         }
     }
+}
+
+pub(super) fn window_bounds_for_pids(pids: &[i32]) -> Option<(f64, f64, f64, f64)> {
+    const ON_SCREEN_ONLY: u32 = 1 << 0;
+    const EXCLUDE_DESKTOP_ELEMENTS: u32 = 1 << 4;
+    const CF_NUMBER_SINT32_TYPE: isize = 3;
+
+    if pids.is_empty() {
+        return None;
+    }
+    let owner_pid_key = cf_string(c"kCGWindowOwnerPID")?;
+    let layer_key = cf_string(c"kCGWindowLayer")?;
+    let bounds_key = cf_string(c"kCGWindowBounds")?;
+    let list = unsafe {
+        Owned::new(CGWindowListCopyWindowInfo(
+            ON_SCREEN_ONLY | EXCLUDE_DESKTOP_ELEMENTS,
+            0,
+        ))
+    }?;
+    let count = unsafe { CFArrayGetCount(list.as_ptr()) };
+    for index in 0..count {
+        let entry = unsafe { CFArrayGetValueAtIndex(list.as_ptr(), index) };
+        if entry.is_null() {
+            continue;
+        }
+        let pid_ref = unsafe { CFDictionaryGetValue(entry, owner_pid_key.as_ptr()) };
+        let layer_ref = unsafe { CFDictionaryGetValue(entry, layer_key.as_ptr()) };
+        let bounds_ref = unsafe { CFDictionaryGetValue(entry, bounds_key.as_ptr()) };
+        if pid_ref.is_null() || layer_ref.is_null() || bounds_ref.is_null() {
+            continue;
+        }
+        let mut pid = 0i32;
+        let mut layer = -1i32;
+        if !unsafe {
+            CFNumberGetValue(
+                pid_ref,
+                CF_NUMBER_SINT32_TYPE,
+                (&mut pid as *mut i32).cast(),
+            )
+        } || !unsafe {
+            CFNumberGetValue(
+                layer_ref,
+                CF_NUMBER_SINT32_TYPE,
+                (&mut layer as *mut i32).cast(),
+            )
+        } {
+            continue;
+        }
+        if layer != 0 || !pids.contains(&pid) {
+            continue;
+        }
+        let mut rect = CgRect::default();
+        if unsafe { CGRectMakeWithDictionaryRepresentation(bounds_ref, &mut rect) }
+            && rect.size.width >= 200.0
+            && rect.size.height >= 150.0
+        {
+            return Some((
+                rect.origin.x,
+                rect.origin.y,
+                rect.size.width,
+                rect.size.height,
+            ));
+        }
+    }
+    None
 }

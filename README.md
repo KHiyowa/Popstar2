@@ -7,7 +7,7 @@
 **クロスプラットフォーム対応　Rust製・次世代日本語キーボード配列エミュレータ**
 
 <p>
-  <img src="https://img.shields.io/badge/Version-0.1.5-4F46E5?style=for-the-badge" alt="Version 0.1.5" />
+  <img src="https://img.shields.io/badge/Version-0.1.6-4F46E5?style=for-the-badge" alt="Version 0.1.6" />
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-2024%20Edition-181C32?style=for-the-badge&logo=rust&logoColor=white" alt="Rust 2024 Edition" /></a>
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-312E81?style=for-the-badge" alt="Platform: Windows | macOS" />
   <img src="https://img.shields.io/badge/Formats-.kky%20%7C%20.yab%20%7C%20.bnz-059669?style=for-the-badge" alt="Supported Formats: .kky | .yab | .bnz" />
@@ -33,7 +33,7 @@
 
 物理キーの押下・離鍵をマイクロ秒精度の単調時刻で追跡し、**アクティブな配列に実在する定義だけ**を候補として探索することで、新下駄配列の高速ロールオーバーにおける誤結合や意図した同時打鍵の分解を抑えます。薙刀式 v17 の三打鍵・連続シフト・Space 単打／保持、さらには四打鍵以上の定義まで、すべて単一の認識経路で一貫して処理できます。
 
-### プラットフォーム対応状況（v0.1.5）
+### プラットフォーム対応状況（v0.1.6）
 
 | OS | アーキテクチャ | 現在のステータス |
 | :--- | :--- | :--- |
