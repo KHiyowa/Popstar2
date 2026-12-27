@@ -994,10 +994,10 @@ fn request_permissions(pane: PermissionPane) -> std::io::Result<()> {
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    if let [command, path, on] = args.as_slice()
+    if let [command, path, on, permissions] = args.as_slice()
         && command == "--menu-bar"
     {
-        return tray::run(path.into(), on == "true");
+        return tray::run(path.into(), on == "true", permissions == "true");
     }
     if args == [OsStr::new("--help")] {
         println!(
@@ -1045,7 +1045,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut state = Box::new(Runtime::new(config, planes));
     let path = path.ok_or("missing settings path")?;
     state.typing.start_statistics(&path);
-    let tray = tray::Tray::start(&path, state.settings.enabled)?;
+    let tray = tray::Tray::start(&path, state.settings.enabled, permissions)?;
     tray.set_layout_label(&initial.layout_label);
     if needs_settings {
         tray.open_settings();
@@ -1106,7 +1106,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     eprintln!("Kikyo2 running. Ctrl+C to stop.");
     let mut source_id = input_source();
+    let mut permissions_granted = permissions;
     let mut next_probe = Instant::now();
+    let mut next_permission_probe = next_probe;
     let mut help_popup = help_popup::Popup::default();
     while !state.tap_disabled {
         for action in std::mem::take(&mut state.shortcut_actions) {
@@ -1158,6 +1160,14 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         if now >= next_probe {
             source_id = input_source();
             next_probe = now + PROBE_INTERVAL;
+        }
+        if now >= next_permission_probe {
+            next_permission_probe = now + Duration::from_secs(1);
+            let granted = missing_permission().is_none();
+            if granted != permissions_granted {
+                tray.set_permissions_granted(granted);
+                permissions_granted = granted;
+            }
         }
         let target = current_target(&state.settings, &shared, state.invalid_before);
         state.observe_target(target, source_id.clone(), Instant::now());

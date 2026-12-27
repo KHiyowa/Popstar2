@@ -33,11 +33,16 @@ pub struct Tray {
     requests: Option<mpsc::Sender<String>>,
 }
 impl Tray {
-    pub fn start(path: &std::path::Path, enabled: bool) -> std::io::Result<Self> {
+    pub fn start(
+        path: &std::path::Path,
+        enabled: bool,
+        permissions_granted: bool,
+    ) -> std::io::Result<Self> {
         let mut child = Command::new(std::env::current_exe()?)
             .arg("--menu-bar")
             .arg(path)
             .arg(enabled.to_string())
+            .arg(permissions_granted.to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?;
@@ -93,6 +98,19 @@ impl Tray {
         }
     }
 
+    pub fn set_permissions_granted(&self, granted: bool) {
+        if let Some(requests) = &self.requests {
+            let _ = requests.send(
+                if granted {
+                    "permissions-granted"
+                } else {
+                    "permissions-missing"
+                }
+                .into(),
+            );
+        }
+    }
+
     pub fn set_layout_label(&self, label: &str) {
         if let Some(requests) = &self.requests {
             let _ = requests.send(format!("layout {}", serde_json::json!(label)));
@@ -115,12 +133,17 @@ impl Drop for Tray {
 enum EventCommand {
     Menu(MenuEvent),
     Enabled(bool),
+    PermissionsGranted(bool),
     Layout(String),
     Settings,
     Exit,
 }
 
-pub fn run(path: PathBuf, enabled: bool) -> Result<(), Box<dyn std::error::Error>> {
+pub fn run(
+    path: PathBuf,
+    enabled: bool,
+    permissions_granted: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
     let mut events = EventLoopBuilder::<EventCommand>::with_user_event().build();
     events.set_activation_policy(ActivationPolicy::Accessory);
     let end = events.create_proxy();
@@ -130,6 +153,8 @@ pub fn run(path: PathBuf, enabled: bool) -> Result<(), Box<dyn std::error::Error
                 "enabled" => EventCommand::Enabled(true),
                 "paused" => EventCommand::Enabled(false),
                 "settings" => EventCommand::Settings,
+                "permissions-granted" => EventCommand::PermissionsGranted(true),
+                "permissions-missing" => EventCommand::PermissionsGranted(false),
                 _ if line.starts_with("layout ") => {
                     let Ok(label) = serde_json::from_str(&line["layout ".len()..]) else {
                         continue;
@@ -173,10 +198,12 @@ pub fn run(path: PathBuf, enabled: bool) -> Result<(), Box<dyn std::error::Error
         &reload,
         &PredefinedMenuItem::separator(),
         &folder,
-        &permissions,
         &permission_panes,
         &exit,
     ])?;
+    if !permissions_granted {
+        menu.insert(&permissions, menu.items().len() - 2)?;
+    }
     let tooltip = |on| {
         if on {
             "Kikyo2"
@@ -281,6 +308,16 @@ pub fn run(path: PathBuf, enabled: bool) -> Result<(), Box<dyn std::error::Error
                 EventCommand::Layout(label) => {
                     if let Some(panel) = &mut panel {
                         panel.set_layout_label(label.into());
+                    }
+                }
+                EventCommand::PermissionsGranted(granted) => {
+                    let result = if granted {
+                        menu.remove(&permissions)
+                    } else {
+                        menu.insert(&permissions, menu.items().len() - 2)
+                    };
+                    if let Err(error) = result {
+                        eprintln!("Kikyo2 permissions menu: {error}");
                     }
                 }
                 EventCommand::Enabled(next) => {
