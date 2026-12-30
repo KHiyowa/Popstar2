@@ -320,7 +320,7 @@ impl Typing {
     pub fn start_statistics(&mut self, path: &std::path::Path) {
         match crate::telemetry::Recorder::start(path) {
             Ok(recorder) => self.recorder = Some(recorder),
-            Err(error) => eprintln!("Kikyo2 statistics: {error}"),
+            Err(error) => eprintln!("Popstar statistics: {error}"),
         }
     }
 
@@ -644,100 +644,6 @@ mod tests {
     }
 
     #[test]
-    fn shingetsu_prefix_and_postfix_follow_the_active_plane() {
-        let (selection, _) = crate::profile::Selection::settings("profile=shingetsu").unwrap();
-        let planes = selection.read(None).unwrap().compile().unwrap();
-        let mut typing = Typing::new(planes.clone(), ACTIVE);
-        let map = kikyo_core::legacy::new_us_101();
-        let run = |typing: &mut Typing, steps: &[(&str, bool)], expected: &[KeySpec]| {
-            let mut actual = Vec::new();
-            for (at, &(name, down)) in steps.iter().enumerate() {
-                let key = map.key_named(name).unwrap();
-                let input = if down {
-                    Input::Down(key)
-                } else {
-                    Input::Up(key)
-                };
-                let (captured, strokes) = send(typing, ACTIVE, at as Time, input);
-                assert!(captured, "{input:?}");
-                actual.extend(strokes);
-            }
-            assert_eq!(actual, expected);
-        };
-        let letters = |text: &str| text.chars().map(KeySpec::Char).collect::<Vec<_>>();
-        run(
-            &mut typing,
-            &[
-                ("k", true),
-                ("l", true),
-                ("q", true),
-                ("q", false),
-                ("l", false),
-                ("k", false),
-            ],
-            &letters("pilyo"),
-        );
-        let mut typing = Typing::new(planes.clone(), ACTIVE);
-        run(
-            &mut typing,
-            &[("d", true), ("l", true), ("l", false), ("d", false)],
-            &letters("wa"),
-        );
-        let mut typing = Typing::new(planes.clone(), ACTIVE);
-        let mut expected = letters("ha");
-        for text in ["ba", "pa"] {
-            expected.push(KeySpec::VirtualKey(8));
-            expected.extend(letters(text));
-        }
-        run(
-            &mut typing,
-            &[
-                ("a", true),
-                ("a", false),
-                ("l", true),
-                ("l", false),
-                ("l", true),
-                ("l", false),
-                ("l", true),
-                ("l", false),
-            ],
-            &expected,
-        );
-
-        let a = map.key_named("a").unwrap();
-        let l = map.key_named("l").unwrap();
-        let mut typing = Typing::new(planes.clone(), ACTIVE);
-        assert_eq!(
-            send(&mut typing, ACTIVE, 0, Input::Down(a)).1,
-            letters("ha")
-        );
-        send(&mut typing, ACTIVE, 1, Input::Up(a));
-        assert_eq!(
-            send(&mut typing, ACTIVE, 2, Input::Down(l)).1,
-            [
-                KeySpec::VirtualKey(8),
-                KeySpec::Char('b'),
-                KeySpec::Char('a')
-            ]
-        );
-        assert_eq!(
-            send(&mut typing, ACTIVE, 3, Input::Repeat(l)),
-            (true, vec![])
-        );
-        send(&mut typing, ACTIVE, 4, Input::Up(l));
-        typing.cancel_layers();
-        assert_eq!(send(&mut typing, ACTIVE, 5, Input::Down(l)), (true, vec![]));
-
-        for boundary in [Input::Down(RETURN), Input::Boundary] {
-            let mut typing = Typing::new(planes.clone(), ACTIVE);
-            send(&mut typing, ACTIVE, 0, Input::Down(a));
-            send(&mut typing, ACTIVE, 1, Input::Up(a));
-            send(&mut typing, ACTIVE, 2, boundary);
-            assert_eq!(send(&mut typing, ACTIVE, 3, Input::Down(l)), (true, vec![]));
-        }
-    }
-
-    #[test]
     fn sequential_headers_reject_ambiguous_definitions() {
         for (definition, message) in [
             ("{k}{l}\nあ", "missing parent"),
@@ -823,43 +729,6 @@ mod tests {
             press(&mut typing, ime_off, true, Input::Down(nonconvert)),
             (false, vec![])
         );
-    }
-
-    #[test]
-    fn shingeta_pinky_shift_emits_uppercase_ime_keystrokes() {
-        let a = physical_key(0x1e, false);
-        for scan in [0x2a, 0x36] {
-            let shift = physical_key(scan, false);
-            let planes = Snapshot::File {
-                path: "新下駄配列.kky".into(),
-                bytes: include_bytes!("../../../layout/新下駄配列.kky").to_vec(),
-            }
-            .compile()
-            .unwrap();
-            let mut typing = Typing::new(planes, ACTIVE);
-            let mut output = Vec::new();
-            for (at, input) in [
-                (0, Input::Down(shift)),
-                (500_000, Input::Down(a)),
-                (520_000, Input::Up(a)),
-                (530_000, Input::Down(a)),
-                (550_000, Input::Up(a)),
-                (560_000, Input::Up(shift)),
-            ] {
-                typing.step(at, ACTIVE, input, true, |strokes| {
-                    output.extend_from_slice(strokes)
-                });
-            }
-            assert_eq!(
-                output.iter().map(|stroke| &stroke.key).collect::<Vec<_>>(),
-                [&KeySpec::Char('A'), &KeySpec::Char('A')]
-            );
-            assert_eq!(send(&mut typing, ACTIVE, 570_000, Input::Down(a)).1, vec![]);
-            assert_eq!(
-                send(&mut typing, ACTIVE, 580_000, Input::Up(a)).1,
-                vec![KeySpec::Char('n'), KeySpec::Char('o')]
-            );
-        }
     }
 
     #[test]
@@ -1113,109 +982,6 @@ mod tests {
 
     const CHORD: &str = "thumb.left.key=space\nthumb.left.mode=chord\nthumb.left.tap=native\n";
     const FIXED: &str = "timing.mode=fixed\ntiming.max_skew_ms=25\ntiming.min_overlap_ms=5\n";
-
-    #[test]
-    fn bundled_thumb_layouts_accept_both_press_orders() {
-        let letter = physical_key(0x1e, false);
-        for (name, bytes) in [
-            (
-                "NICOLA配列.kky",
-                include_bytes!("../../../layout/NICOLA配列.kky").as_slice(),
-            ),
-            (
-                "飛鳥かな配列.kky",
-                include_bytes!("../../../layout/飛鳥かな配列.kky").as_slice(),
-            ),
-        ] {
-            let snapshot = Snapshot::File {
-                path: name.into(),
-                bytes: bytes.to_vec(),
-            };
-            let report = snapshot.inspect().unwrap();
-            for side in ["left", "right"] {
-                assert_eq!(report["thumb"][side]["value"]["mode"], "continuous");
-            }
-            let planes = snapshot.compile().unwrap();
-            let replay = |keys: &[(Time, Input)]| {
-                let mut typing = Typing::new(planes.clone(), ACTIVE);
-                keys.iter()
-                    .flat_map(|&(at, input)| {
-                        let (captured, output) = send(&mut typing, ACTIVE, at, input);
-                        assert!(captured, "{name}: {input:?}");
-                        output
-                    })
-                    .collect::<Vec<_>>()
-            };
-            let unshifted = replay(&[(0, Input::Down(letter)), (30_000, Input::Up(letter))]);
-            for thumb in [physical_key(0x7b, false), CONVERT] {
-                let ordered = replay(&[
-                    (0, Input::Down(thumb)),
-                    (8_000, Input::Down(letter)),
-                    (30_000, Input::Up(letter)),
-                    (35_000, Input::Up(thumb)),
-                ]);
-                let reversed = replay(&[
-                    (0, Input::Down(letter)),
-                    (8_000, Input::Down(thumb)),
-                    (30_000, Input::Up(letter)),
-                    (35_000, Input::Up(thumb)),
-                ]);
-                assert!(!ordered.is_empty(), "{name}: {thumb:?}");
-                assert_ne!(ordered, unshifted, "{name}: {thumb:?}");
-                assert_eq!(ordered, reversed, "{name}: {thumb:?}");
-
-                let separate = replay(&[
-                    (0, Input::Down(letter)),
-                    (30_000, Input::Up(letter)),
-                    (38_000, Input::Down(thumb)),
-                    (65_000, Input::Up(thumb)),
-                ]);
-                let mut expected = unshifted.clone();
-                expected.push(KeySpec::Scancode(thumb.0, false));
-                assert_eq!(separate, expected, "{name}: {thumb:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn nicola_registration_uses_its_selected_thumb_mode() {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../layout/NICOLA配列.kky");
-        let letter = physical_key(0x1e, false);
-        let replay = |mode, first, second| {
-            let settings = format!(
-                "active-layout=nicola\n[layout.nicola]\nlayout={path}\n\
-                 override.timing.mode=lead\noverride.timing.lead_max_percent=50\n\
-                 override.thumb.left.key=muhenkan\noverride.thumb.left.mode={mode}\n\
-                 override.thumb.right.key=henkan\noverride.thumb.right.mode={mode}"
-            );
-            let (selection, _) = crate::profile::Selection::settings(&settings).unwrap();
-            let mut typing = Typing::new(selection.read(None).unwrap().compile().unwrap(), ACTIVE);
-            [
-                (0, Input::Down(first)),
-                (8_000, Input::Down(second)),
-                (30_000, Input::Up(letter)),
-                (
-                    35_000,
-                    Input::Up(if first == letter { second } else { first }),
-                ),
-            ]
-            .into_iter()
-            .flat_map(|(at, input)| {
-                let (captured, output) = send(&mut typing, ACTIVE, at, input);
-                assert!(captured);
-                output
-            })
-            .collect::<Vec<_>>()
-        };
-        for thumb in [physical_key(0x7b, false), CONVERT] {
-            let shifted = replay("held", thumb, letter);
-            assert_ne!(replay("held", letter, thumb), shifted);
-            assert_eq!(replay("chord", thumb, letter), shifted);
-            assert_eq!(replay("chord", letter, thumb), shifted);
-            assert_eq!(replay("continuous", thumb, letter), shifted);
-            assert_eq!(replay("continuous", letter, thumb), shifted);
-        }
-    }
 
     #[test]
     fn continuous_thumb_finishes_the_first_chord_before_release_and_shifts_again() {

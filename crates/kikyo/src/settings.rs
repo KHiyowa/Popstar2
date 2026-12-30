@@ -27,59 +27,13 @@ pub(crate) fn create_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     result
 }
 
-#[cfg(target_os = "macos")]
-fn user_data_dir() -> Result<PathBuf> {
-    Ok(std::env::home_dir()
-        .ok_or("home unavailable")?
-        .join("Library/Application Support/Kikyo2"))
-}
-
-#[cfg(target_os = "macos")]
-fn install_sample_files(dir: &Path) -> Result<()> {
-    let marker = dir.join(".samples-installed");
-    if marker.try_exists()? {
-        return Ok(());
-    }
-    let executable = std::env::current_exe()?;
-    let Some(contents) = executable.parent().and_then(Path::parent) else {
-        return Ok(());
-    };
-    if !contents.join("Info.plist").is_file() {
-        return Ok(());
-    }
-    for folder in ["layout", "map"] {
-        let destination = dir.join(folder);
-        fs::create_dir_all(&destination)?;
-        for entry in fs::read_dir(contents.join("Resources").join(folder))? {
-            let entry = entry?;
-            if !entry.file_type()?.is_file() {
-                continue;
-            }
-            let target = destination.join(entry.file_name());
-            if !target.try_exists()? {
-                match create_new(&target, &fs::read(entry.path())?) {
-                    Ok(()) => (),
-                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => (),
-                    Err(error) => return Err(error.into()),
-                }
-            }
-        }
-    }
-    match create_new(&marker, b"") {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
-        Err(error) => Err(error.into()),
-    }
-}
-
 pub fn default_path() -> Result<PathBuf> {
-    #[cfg(windows)]
-    let dir =
-        PathBuf::from(std::env::var_os("APPDATA").ok_or("APPDATA unavailable")?).join("Kikyo2");
-    #[cfg(target_os = "macos")]
-    let dir = user_data_dir()?;
-    #[cfg(target_os = "macos")]
-    install_sample_files(&dir)?;
+    let appdata = PathBuf::from(std::env::var_os("APPDATA").ok_or("APPDATA unavailable")?);
+    default_path_in(&appdata)
+}
+
+fn default_path_in(appdata: &Path) -> Result<PathBuf> {
+    let dir = appdata.join("popstar");
     let path = dir.join("settings.ini");
     if path.try_exists()? {
         return Ok(path);
@@ -91,6 +45,36 @@ pub fn default_path() -> Result<PathBuf> {
         Err(e) => return Err(e.into()),
     }
     Ok(path)
+}
+
+#[cfg(test)]
+mod default_path_tests {
+    use super::default_path_in;
+    use std::{fs, path::Path};
+
+    #[test]
+    fn default_path_ignores_legacy_kikyo2_settings() {
+        let root = std::env::temp_dir().join(format!(
+            "popstar-settings-path-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let legacy = root.join("Kikyo2").join("settings.ini");
+        fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        fs::write(&legacy, "active-layout=legacy\n").unwrap();
+
+        let path = default_path_in(&root).unwrap();
+        assert_eq!(path, root.join("popstar").join("settings.ini"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "");
+        assert_eq!(
+            fs::read_to_string(&legacy).unwrap(),
+            "active-layout=legacy\n"
+        );
+        let _ = fs::remove_dir_all(Path::new(&root));
+    }
 }
 
 pub struct Panel {
@@ -187,10 +171,6 @@ impl Drop for Panel {
 }
 pub fn icon() -> Result<image::RgbaImage> {
     Ok(image::load_from_memory(include_bytes!("../assets/kikyo2.ico"))?.into_rgba8())
-}
-#[cfg(any(target_os = "macos", test))]
-pub fn disabled_icon() -> Result<image::RgbaImage> {
-    Ok(image::load_from_memory(include_bytes!("../assets/kikyo2-disabled.ico"))?.into_rgba8())
 }
 fn selection(text: &str) -> Result<crate::profile::Selection> {
     #[cfg(target_os = "macos")]
@@ -531,9 +511,9 @@ fn choose_file(
         .map(|dir| dir.as_os_str().encode_wide().chain([0]).collect())
         .unwrap_or_default();
     let filter = wide(if diagnostic {
-        "Kikyo2 診断レポート (JSON)\0*.json\0"
+        "Popstar 診断レポート (JSON)\0*.json\0"
     } else if save {
-        "Kikyo2 配列定義\0*.kky\0"
+        "Popstar 配列定義\0*.kky\0"
     } else {
         "配列ファイル\0*.kky;*.yab;*.bnz\0"
     });
@@ -624,13 +604,13 @@ fn choose_file(
         dialog
             .set_directory(dir)
             .set_title("診断レポートを保存")
-            .add_filter("Kikyo2 診断レポート (JSON)", &["json"])
+            .add_filter("Popstar 診断レポート (JSON)", &["json"])
             .set_file_name("kikyo2-diagnostic.json")
             .save_file()
     } else if save {
         dialog
             .set_title("配列定義を保存")
-            .add_filter("Kikyo2 配列定義", &["kky"])
+            .add_filter("Popstar 配列定義", &["kky"])
             .set_file_name("layout.kky")
             .save_file()
     } else {
@@ -678,6 +658,9 @@ fn handle(
 ) -> Result<Value> {
     let request: Value = serde_json::from_str(message)?;
     let op = request["op"].as_str().ok_or("missing operation")?;
+    if op == "diagnostic-save" || op.starts_with("statistics-") {
+        return Err("この操作は Popstar では利用できません".into());
+    }
     if op == "about" {
         return Ok(json!({"about": crate::about::info()}));
     }
@@ -849,7 +832,7 @@ pub fn run(path: PathBuf, resident: bool) -> Result<()> {
     let img = icon()?;
     let (w, h) = img.dimensions();
     let window = WindowBuilder::new()
-        .with_title("Kikyo2 設定")
+        .with_title("Popstar 設定")
         .with_window_icon(Some(Icon::from_rgba(img.into_raw(), w, h)?))
         // Fits the 650px keyboard grid, including the sidebar, padding, and scrollbars.
         .with_inner_size(LogicalSize::new(1064., 700.))
@@ -862,7 +845,7 @@ pub fn run(path: PathBuf, resident: bool) -> Result<()> {
     let webview_dir = default_path()
         .ok()
         .and_then(|p| p.parent().map(|dir| dir.join("WebView")))
-        .unwrap_or_else(|| std::env::temp_dir().join("Kikyo2-WebView"));
+        .unwrap_or_else(|| std::env::temp_dir().join("popstar-WebView"));
     let mut context = wry::WebContext::new(Some(webview_dir));
     let initial_load = std::sync::atomic::AtomicBool::new(true);
     let view = wry::WebViewBuilder::new_with_web_context(&mut context)
@@ -961,28 +944,6 @@ pub fn run(path: PathBuf, resident: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const DEFAULT: &str = "active-layout=shingeta\n[layout.shingeta]\nprofile=shingeta\n[layout.kana]\nprofile=shingeta-kana\n[layout.horizontal]\nprofile=naginata-horizontal\n[layout.vertical]\nprofile=naginata-vertical\n";
-
-    #[test]
-    fn bundled_registrations_and_icon_load() {
-        let enabled = icon().unwrap();
-        let disabled = disabled_icon().unwrap();
-        assert!(enabled.width() >= 32);
-        assert_eq!(enabled.dimensions(), disabled.dimensions());
-        assert_ne!(enabled.as_raw(), disabled.as_raw());
-        for id in ["shingeta", "kana", "horizontal", "vertical"] {
-            let text =
-                DEFAULT.replacen("active-layout=shingeta", &format!("active-layout={id}"), 1);
-            let report = inspect(Path::new("settings.ini"), &text).unwrap();
-            assert_eq!(report["registration"], id);
-            assert_eq!(report["keymapLayout"]["name"], "JIS106/109");
-            assert!(
-                report["keymapLayout"]["matrix"]
-                    .as_array()
-                    .is_some_and(|items| items.len() >= 48)
-            );
-        }
-    }
     #[test]
     fn definition_write_preserves_utf16_and_rejects_conflicts_and_invalid_tables() {
         let dir = std::env::temp_dir().join(format!(
@@ -1191,9 +1152,23 @@ mod tests {
             None,
         )
         .unwrap();
+        assert_eq!(response["about"]["name"], "Popstar");
         assert_eq!(response["about"]["version"], env!("CARGO_PKG_VERSION"));
         assert_eq!(response["about"]["license"], "MIT");
-        assert_eq!(response["about"]["author"], "forestailjp@gmail.com");
+        assert_eq!(response["about"]["author"], "Hiyowa Kyobashi");
+        assert_eq!(response["about"]["maintainer"], "Hiyowa Kyobashi");
+        assert_eq!(
+            response["about"]["repository"],
+            "https://github.com/KHiyowa/Popstar2"
+        );
+        assert_eq!(response["about"]["original"], "Kikyo2");
+        assert_eq!(response["about"]["originalMaintainer"], "forestail");
+        assert_eq!(
+            response["about"]["originalRepository"],
+            "https://github.com/forestail/Kikyo2"
+        );
+        assert!(response["about"].get("copyright").is_none());
+        assert!(response["about"].get("legacyRepository").is_none());
         assert!(
             response["about"]["libraries"]
                 .as_array()
@@ -1216,50 +1191,21 @@ mod tests {
     }
 
     #[test]
-    fn preview_reset_and_conflict_do_not_overwrite_settings() {
-        let dir = std::env::temp_dir().join(format!(
-            "kikyo-ui-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir(&dir).unwrap();
-        let path = dir.join("settings.ini");
-        fs::write(&path, DEFAULT).unwrap();
+    fn diagnostic_and_statistics_operations_are_not_exposed() {
         let mut original = String::new();
-        handle(&path, &mut original, r#"{"op":"load"}"#, None).unwrap();
-        let change = DEFAULT.replace(
-            "profile=shingeta\n",
-            "profile=shingeta\ndisplay-name=普段用 = 新下駄\noverride.character.continuous=true\n",
-        );
-        let mut request = |op: &str, text: &str| {
-            handle(
-                &path,
-                &mut original,
-                &json!({"op":op,"text":text}).to_string(),
-                None,
-            )
-        };
-        let baseline =
-            request("preview", DEFAULT).unwrap()["report"]["character"]["continuous"].clone();
-        let preview = request("preview", &change).unwrap();
-        let continuous = &preview["report"]["character"]["continuous"];
-        assert_eq!(continuous["value"], true);
-        assert_eq!(continuous["source"]["kind"], "registration");
-        assert!(request("save", "active-layout=missing").is_err());
-        assert_eq!(fs::read_to_string(&path).unwrap(), DEFAULT);
-        request("save", &change).unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), change);
-        assert_eq!(
-            request("save", DEFAULT).unwrap()["report"]["character"]["continuous"],
-            baseline
-        );
-        fs::write(&path, "# external").unwrap();
-        assert!(request("save", &change).is_err());
-        assert_eq!(fs::read_to_string(&path).unwrap(), "# external");
-        fs::remove_file(&path).unwrap();
-        fs::remove_dir(dir).unwrap();
+        for op in [
+            "diagnostic-save",
+            "statistics-read",
+            "statistics-enable",
+            "statistics-export",
+            "statistics-clear",
+            "statistics-trace-start",
+        ] {
+            let request = json!({"op": op}).to_string();
+            assert!(
+                handle(Path::new("settings.ini"), &mut original, &request, None).is_err(),
+                "{op} must not be available through the settings IPC"
+            );
+        }
     }
 }

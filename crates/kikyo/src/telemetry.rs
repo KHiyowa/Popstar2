@@ -182,7 +182,7 @@ impl Recorder {
                             last_control_stamp = control_stamp;
                             match read::<Controls>(&control_path) {
                                 Ok(current) => controls = current,
-                                Err(error) => eprintln!("Kikyo2 statistics: {error}"),
+                                Err(error) => eprintln!("Popstar statistics: {error}"),
                             }
                         }
                         let mut force_stats_flush = false;
@@ -499,7 +499,7 @@ fn write(path: &Path, value: &impl Serialize) -> io::Result<()> {
 
 fn flush(path: &Path, value: &impl Serialize) -> bool {
     if let Err(error) = write(path, value) {
-        eprintln!("Kikyo2 statistics: {}: {error}", path.display());
+        eprintln!("Popstar statistics: {}: {error}", path.display());
         return false;
     }
     true

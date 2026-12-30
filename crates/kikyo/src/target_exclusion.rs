@@ -17,10 +17,6 @@ impl TargetExclusion {
         if rule.app.trim().is_empty() {
             return Err("exclude-target requires an app identity".into());
         }
-        #[cfg(target_os = "macos")]
-        if !rule.class.is_empty() {
-            return Err("exclude-target class is only supported on Windows".into());
-        }
         Ok(rule)
     }
 }

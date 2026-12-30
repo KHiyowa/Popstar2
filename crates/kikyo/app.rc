@@ -13,7 +13,7 @@ BEGIN
             VALUE "CompanyName", "forestail"
             VALUE "FileVersion", "0.1.7"
             VALUE "LegalCopyright", "Copyright (c) 2026 forestail"
-            VALUE "ProductName", "Kikyo2"
+            VALUE "ProductName", "Popstar"
             VALUE "ProductVersion", "0.1.7"
         END
     END

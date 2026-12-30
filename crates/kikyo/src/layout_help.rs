@@ -203,7 +203,7 @@ fn spellings(kana: &str) -> BTreeSet<String> {
 }
 
 #[cfg(windows)]
-pub(crate) const WINDOW_CLASS: windows_sys::core::PCWSTR = windows_sys::w!("Kikyo2LayoutHelp");
+pub(crate) const WINDOW_CLASS: windows_sys::core::PCWSTR = windows_sys::w!("popstarLayoutHelp");
 
 #[cfg(windows)]
 unsafe extern "system" fn popup_proc(
@@ -675,7 +675,6 @@ fn anchor(foreground: HWND) -> RECT {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
-    use crate::profile::Snapshot;
     use kikyo_core::legacy::physical_key;
 
     #[test]
@@ -707,73 +706,6 @@ mod tests {
             ..caret
         };
         assert_eq!(Position::Right.place(edge, area, 80, 20).x, -91);
-    }
-
-    #[test]
-    fn bundled_shingeta_looks_up_kana_in_both_output_modes() {
-        for (path, bytes) in [
-            (
-                "新下駄配列.kky",
-                include_bytes!("../../../layout/新下駄配列.kky").as_slice(),
-            ),
-            (
-                "新下駄配列かな.kky",
-                include_bytes!("../../../layout/新下駄配列かな.kky").as_slice(),
-            ),
-        ] {
-            let snapshot = Snapshot::File {
-                path: path.into(),
-                bytes: bytes.to_vec(),
-            };
-            assert!(snapshot.compile().unwrap().help.0.is_none());
-            let planes = snapshot.compile_for_runtime(true).unwrap();
-            let (long_vowel, _) = planes.help.lookup("-");
-            assert!(
-                long_vowel.unwrap().contains("ー → Q"),
-                "{path}: {long_vowel:?}"
-            );
-            let mut help = Help::default();
-            help.index = planes.help.clone();
-            help.deadline = Some(Instant::now() + SEARCH_TIMEOUT);
-            let hyphen = physical_key(0x0c, false);
-            assert!(help.key(hyphen, VK_OEM_MINUS, false, false, false));
-            assert!(help.key(hyphen, VK_OEM_MINUS, true, false, false));
-            assert!(help.result.as_deref().unwrap().contains("ー → Q"));
-            for (query, kana, vk, scan) in [
-                (",", "、", VK_OEM_COMMA, 0x33),
-                (".", "。", VK_OEM_PERIOD, 0x34),
-            ] {
-                let prefix = format!("{kana} → ");
-                assert!(
-                    planes
-                        .help
-                        .lookup(query)
-                        .0
-                        .unwrap()
-                        .iter()
-                        .any(|row| row.starts_with(&prefix)),
-                    "{path}: {query}"
-                );
-                help.deadline = Some(Instant::now() + SEARCH_TIMEOUT);
-                help.result = None;
-                help.query.clear();
-                let key = physical_key(scan, false);
-                assert!(help.key(key, vk, false, false, false));
-                assert!(help.key(key, vk, true, false, false));
-                assert!(help.result.as_deref().unwrap().contains(&prefix));
-            }
-            let (result, _) = planes.help.lookup("do");
-            assert!(result.unwrap().contains("ど → S + I"), "{path}: {result:?}");
-            assert!(
-                planes
-                    .help
-                    .lookup("kya")
-                    .0
-                    .unwrap()
-                    .iter()
-                    .any(|row| row.starts_with("きゃ → "))
-            );
-        }
     }
 
     #[test]

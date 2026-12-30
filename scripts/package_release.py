@@ -1,12 +1,10 @@
-"""Build a Windows release archive or a universal macOS disk image."""
+"""Build a Windows release archive and optional installer."""
 
 import argparse
 import platform
-import plistlib
 import re
 from pathlib import Path
 import shutil
-import struct
 import subprocess
 from tempfile import TemporaryDirectory
 
@@ -21,33 +19,17 @@ def package_version():
     return match.group(1)
 
 
-def mac_icon():
-    """Wrap the supplied ICO's 256px PNG in an ICNS ic08 entry."""
-    ico = (ROOT / "crates/kikyo/assets/kikyo2.ico").read_bytes()
-    count = struct.unpack_from("<H", ico, 4)[0]
-    for index in range(count):
-        width, height, size, offset = struct.unpack_from("<BB6xII", ico, 6 + 16 * index)
-        png = ico[offset:offset + size]
-        if not width and not height and png.startswith(b"\x89PNG"):
-            return struct.pack(">4sI4sI", b"icns", size + 16, b"ic08", size + 8) + png
-    raise ValueError("Expected a 256px PNG in kikyo2.ico")
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--installer", action="store_true", help="also build a Windows installer")
     parser.add_argument("--iscc", default="ISCC.exe", help="path to the Inno Setup compiler")
     args = parser.parse_args()
-    system = platform.system()
-    if system not in {"Windows", "Darwin"}:
-        raise SystemExit("Build on Windows or macOS.")
-    windows = system == "Windows"
-    if args.installer and not windows:
-        parser.error("--installer requires Windows")
+    if platform.system() != "Windows":
+        raise SystemExit("Build on Windows.")
     iscc = shutil.which(args.iscc) if args.installer else None
     if args.installer and not iscc:
         parser.error("Inno Setup 6 ISCC.exe was not found; pass its absolute path with --iscc")
-    executable = "kikyo2.exe" if windows else "kikyo2"
+    executable = "popstar.exe"
     version = package_version()
     output = ROOT / "artifacts" / "distribution"
     output.mkdir(parents=True, exist_ok=True)
@@ -55,64 +37,22 @@ def main():
     with TemporaryDirectory(dir=output) as temporary:
         work = Path(temporary)
         target = ROOT / "target"
-        stage = work / "Kikyo2"
+        stage = work / "popstar"
         stage.mkdir()
-        architectures = [] if windows else ["aarch64-apple-darwin", "x86_64-apple-darwin"]
-        binaries = []
-        for architecture in architectures or [None]:
-            command = ["cargo", "build", "--locked", "--release", "-p", "kikyo2",
-                       "--target-dir", str(target)]
-            if architecture:
-                command += ["--target", architecture]
-            subprocess.run(command, cwd=ROOT, check=True)
-            build_dir = target / architecture if architecture else target
-            binaries.append(build_dir / "release" / executable)
-        if windows:
-            shutil.copy2(binaries[0], stage / executable)
-        else:
-            app = stage / "Kikyo2.app"
-            contents = app / "Contents"
-            binary_dir = contents / "MacOS"
-            binary_dir.mkdir(parents=True)
-            subprocess.run(["lipo", "-create", *binaries, "-output", binary_dir / executable],
-                           check=True)
-            resources = contents / "Resources"
-            resources.mkdir()
-            (resources / "Kikyo2.icns").write_bytes(mac_icon())
-            with (contents / "Info.plist").open("wb") as plist:
-                plistlib.dump({
-                    "CFBundleExecutable": executable,
-                    "CFBundleIconFile": "Kikyo2.icns",
-                    "CFBundleIdentifier": "app.kikyo2.input",
-                    "CFBundleName": "Kikyo2",
-                    "CFBundlePackageType": "APPL",
-                    "CFBundleInfoDictionaryVersion": "6.0",
-                    "CFBundleShortVersionString": version,
-                    "CFBundleVersion": version,
-                    "LSUIElement": True,
-                }, plist)
+        command = ["cargo", "build", "--locked", "--release", "-p", "popstar",
+                   "--target-dir", str(target)]
+        subprocess.run(command, cwd=ROOT, check=True)
+        binary = target / "release" / executable
+        shutil.copy2(binary, stage / executable)
         assets = (ROOT / "scripts/release-assets.txt").read_text(encoding="utf-8")
         for name in assets.splitlines():
             asset = Path(name)
-            destination_dir = stage if windows else resources
-            destination = destination_dir / asset
+            destination = stage / asset
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / asset, destination)
-        if windows:
-            shutil.copytree(ROOT / "doc", stage / "doc")
-            name = f"Kikyo2-v{version}-windows-{platform.machine().lower()}"
-            archive = shutil.make_archive(str(work / name), "zip", work, stage.name)
-        else:
-            shutil.copytree(ROOT / "doc", resources / "doc")
-            (stage / "Applications").symlink_to("/Applications", target_is_directory=True)
-            shutil.copy2(ROOT / "scripts/macos-readme.txt", stage / "はじめに.txt")
-            subprocess.run(["codesign", "--force", "--sign", "-", app], check=True)
-            subprocess.run(["codesign", "--verify", "--strict", app], check=True)
-            name = f"Kikyo2-v{version}-macos-universal"
-            archive = work / f"{name}.dmg"
-            # Preserve Unicode resource filenames covered by the app signature.
-            subprocess.run(["hdiutil", "create", "-volname", "Kikyo2", "-srcfolder",
-                            stage, "-fs", "APFS", "-format", "UDZO", archive], check=True)
+        shutil.copytree(ROOT / "doc", stage / "doc")
+        name = f"popstar-v{version}-windows-{platform.machine().lower()}"
+        archive = shutil.make_archive(str(work / name), "zip", work, stage.name)
         destination = output / Path(archive).name
         Path(archive).replace(destination)
         print(destination)
@@ -120,7 +60,7 @@ def main():
             setup_name = name + "-setup"
             subprocess.run(
                 [iscc, f"/DStage={stage}", f"/DSetupName={setup_name}",
-                 f"/DSetupOutput={work}", str(ROOT / "scripts/kikyo2.iss")],
+                 f"/DSetupOutput={work}", str(ROOT / "scripts/popstar.iss")],
                 cwd=ROOT,
                 check=True,
             )

@@ -13,32 +13,32 @@ use windows_sys::Win32::System::Registry::{
 use windows_sys::w;
 
 const RUN_KEY: *const u16 = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-const ENTRY: *const u16 = w!("Kikyo2");
+const ENTRY: *const u16 = w!("popstar");
 const MAX_COMMAND: usize = 260;
 
 pub(crate) fn registered() -> io::Result<bool> {
-    Ok(read(RUN_KEY)?.is_some())
+    Ok(read(RUN_KEY, ENTRY)?.is_some())
 }
 
 pub(crate) fn run(args: &[std::ffi::OsString]) -> Result<(), Box<dyn std::error::Error>> {
     let action = args.first().and_then(|arg| arg.to_str());
     match (action, &args[args.len().min(1)..]) {
         (Some("status"), []) => {
-            if let Some(command) = read(RUN_KEY)? {
+            if let Some(command) = read(RUN_KEY, ENTRY)? {
                 println!("registered: {}", String::from_utf16_lossy(&command));
             } else {
                 println!("not registered");
             }
         }
-        (Some("disable"), []) => remove(RUN_KEY)?,
+        (Some("disable"), []) => remove(RUN_KEY, ENTRY)?,
         (Some("enable"), options) if options.len() <= 1 => {
             let settings = options.first().map(std::path::absolute).transpose()?;
             let text = settings.as_deref().map(std::fs::read_to_string).transpose()?.unwrap_or_default();
             crate::windows::parse_selection(&text)?.read(settings.as_deref())?.compile()?;
             let command = command_line(&std::env::current_exe()?, settings.as_deref())?;
-            write(RUN_KEY, &command)?;
+            write(RUN_KEY, ENTRY, &command)?;
         }
-        _ => return Err("usage: kikyo2 --login-startup status|disable or --login-startup enable [settings-file]".into()),
+        _ => return Err("usage: popstar --login-startup status|disable or --login-startup enable [settings-file]".into()),
     }
     Ok(())
 }
@@ -77,14 +77,14 @@ fn missing(result: WIN32_ERROR) -> bool {
     matches!(result, ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND)
 }
 
-fn read(key: *const u16) -> io::Result<Option<Vec<u16>>> {
+fn read(key: *const u16, entry: *const u16) -> io::Result<Option<Vec<u16>>> {
     let mut data = [0u16; MAX_COMMAND + 1];
     let mut size = size_of_val(&data) as u32;
     let result = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
             key,
-            ENTRY,
+            entry,
             RRF_RT_REG_SZ,
             ptr::null_mut(),
             data.as_mut_ptr().cast(),
@@ -99,12 +99,12 @@ fn read(key: *const u16) -> io::Result<Option<Vec<u16>>> {
     Ok(Some(data[..len].to_vec()))
 }
 
-fn write(key: *const u16, command: &[u16]) -> io::Result<()> {
+fn write(key: *const u16, entry: *const u16, command: &[u16]) -> io::Result<()> {
     check(unsafe {
         RegSetKeyValueW(
             HKEY_CURRENT_USER,
             key,
-            ENTRY,
+            entry,
             REG_SZ,
             command.as_ptr().cast(),
             size_of_val(command) as u32,
@@ -112,8 +112,8 @@ fn write(key: *const u16, command: &[u16]) -> io::Result<()> {
     })
 }
 
-fn remove(key: *const u16) -> io::Result<()> {
-    let result = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, key, ENTRY) };
+fn remove(key: *const u16, entry: *const u16) -> io::Result<()> {
+    let result = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, key, entry) };
     if missing(result) {
         Ok(())
     } else {
@@ -127,11 +127,11 @@ mod tests {
 
     #[test]
     fn login_command_quotes_absolute_paths_and_checks_run_limit() {
-        let executable = Path::new(r"C:\Apps Portable\kikyo2.exe");
+        let executable = Path::new(r"C:\Apps Portable\popstar.exe");
         let settings = Path::new(r"D:\Settings Folder\kikyo.ini");
         assert_eq!(
             String::from_utf16(&command_line(executable, Some(settings)).unwrap()).unwrap(),
-            "\"C:\\Apps Portable\\kikyo2.exe\" \"D:\\Settings Folder\\kikyo.ini\"\0"
+            "\"C:\\Apps Portable\\popstar.exe\" \"D:\\Settings Folder\\kikyo.ini\"\0"
         );
         let long_path = format!(r"C:\{}\kikyo.ini", "a".repeat(260));
         assert!(command_line(executable, Some(Path::new(&long_path))).is_err());
@@ -145,7 +145,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let key: Vec<u16> = format!("Software\\Kikyo2Test-{}-{now}\0", std::process::id())
+        let key: Vec<u16> = format!("Software\\popstarTest-{}-{now}\0", std::process::id())
             .encode_utf16()
             .collect();
         struct Cleanup(Vec<u16>);
@@ -156,17 +156,17 @@ mod tests {
         }
         let cleanup = Cleanup(key);
         let key = cleanup.0.as_ptr();
-        assert_eq!(read(key).unwrap(), None);
-        for executable in [r"C:\First\kikyo2.exe", r"D:\Second\kikyo2.exe"] {
+        assert_eq!(read(key, ENTRY).unwrap(), None);
+        for executable in [r"C:\First\popstar.exe", r"D:\Second\popstar.exe"] {
             let command = command_line(Path::new(executable), None).unwrap();
-            write(key, &command).unwrap();
+            write(key, ENTRY, &command).unwrap();
             assert_eq!(
-                read(key).unwrap().as_deref(),
+                read(key, ENTRY).unwrap().as_deref(),
                 Some(&command[..command.len() - 1])
             );
         }
-        remove(key).unwrap();
-        remove(key).unwrap();
-        assert_eq!(read(key).unwrap(), None);
+        remove(key, ENTRY).unwrap();
+        remove(key, ENTRY).unwrap();
+        assert_eq!(read(key, ENTRY).unwrap(), None);
     }
 }

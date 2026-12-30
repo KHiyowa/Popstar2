@@ -169,7 +169,6 @@ fn scan_code(code: &str) -> Option<(u16, bool)> {
     })
 }
 
-#[cfg(windows)]
 fn native_key(code: &str) -> Option<u16> {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         MAPVK_VSC_TO_VK_EX, MapVirtualKeyW, VK_CAPITAL, VK_F12, VK_NUMLOCK, VK_PAUSE, VK_SCROLL,
@@ -187,12 +186,6 @@ fn native_key(code: &str) -> Option<u16> {
     let scan = u32::from(scan) | if extended { 0xe000 } else { 0 };
     let key = unsafe { MapVirtualKeyW(scan, MAPVK_VSC_TO_VK_EX) } as u16;
     (key != 0 && key != VK_F12).then_some(key)
-}
-
-#[cfg(target_os = "macos")]
-fn native_key(code: &str) -> Option<u16> {
-    let (scan, extended) = scan_code(code)?;
-    crate::macos::shortcut_key(scan, extended)
 }
 
 pub(crate) fn migrate(binding: &serde_json::Value) -> Result<Option<String>, String> {

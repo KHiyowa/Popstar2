@@ -3,10 +3,7 @@ use std::io;
 const MESSAGE: &str = "旧バージョンが起動中のため実行できません";
 
 pub(crate) fn check() -> io::Result<()> {
-    #[cfg(windows)]
     let running = is_running()?;
-    #[cfg(target_os = "macos")]
-    let running = is_running();
 
     if running {
         show_message();
@@ -15,7 +12,6 @@ pub(crate) fn check() -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(windows)]
 fn is_running() -> io::Result<bool> {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use windows_sys::Win32::Foundation::{ERROR_NO_MORE_FILES, INVALID_HANDLE_VALUE};
@@ -56,7 +52,6 @@ fn is_running() -> io::Result<bool> {
     }
 }
 
-#[cfg(windows)]
 fn show_message() {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         MB_ICONERROR, MB_SETFOREGROUND, MessageBoxW,
@@ -68,36 +63,8 @@ fn show_message() {
         MessageBoxW(
             std::ptr::null_mut(),
             message.as_ptr(),
-            w!("Kikyo2"),
+            w!("Popstar"),
             MB_ICONERROR | MB_SETFOREGROUND,
         );
     }
-}
-
-#[cfg(target_os = "macos")]
-fn is_running() -> bool {
-    use objc2_app_kit::NSWorkspace;
-
-    let applications = NSWorkspace::sharedWorkspace().runningApplications();
-    (0..applications.count()).any(|index| {
-        let app = applications.objectAtIndex(index);
-        app.processIdentifier() != std::process::id() as i32
-            && !app.isTerminated()
-            && (app
-                .bundleIdentifier()
-                .is_some_and(|id| id.to_string() == "com.forestail.kikyo")
-                || app
-                    .bundleURL()
-                    .and_then(|url| url.lastPathComponent())
-                    .is_some_and(|name| name.to_string().eq_ignore_ascii_case("kikyo.app")))
-    })
-}
-
-#[cfg(target_os = "macos")]
-fn show_message() {
-    rfd::MessageDialog::new()
-        .set_title("Kikyo2")
-        .set_description(MESSAGE)
-        .set_level(rfd::MessageLevel::Error)
-        .show();
 }

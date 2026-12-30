@@ -37,7 +37,7 @@ pub(crate) fn run(input: &Path, output: &Path) -> Result<(), Box<dyn std::error:
     write_new(&output, migration.ini.as_bytes())?;
     println!("Created {}", output.display());
     for note in &migration.notes {
-        eprintln!("Kikyo2 migration: {note}");
+        eprintln!("Popstar migration: {note}");
     }
     Ok(())
 }

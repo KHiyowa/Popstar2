@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 const REPOSITORY_URL: &str = env!("CARGO_PKG_REPOSITORY");
-const LEGACY_REPOSITORY_URL: &str = "https://github.com/forestail/Kikyo";
+const ORIGINAL_REPOSITORY_URL: &str = "https://github.com/forestail/Kikyo2";
 const MIT_LICENSE_TEXT: &str = include_str!("../../../LICENSE");
 
 struct LibraryInfo {
@@ -28,7 +28,7 @@ const LIBRARIES: &[LibraryInfo] = &[
         name: "encoding_rs",
         version: "0.8.44",
         license: "(Apache-2.0 OR MIT) AND BSD-3-Clause",
-        scope: "共通 (kikyo-core)",
+        scope: "配列コア (kikyo-core)",
         purpose: "配列定義ファイル（UTF-8 / UTF-16 / Shift_JIS）の文字コード変換",
         copyright: "Mozilla Foundation / WHATWG",
         url: "https://github.com/hsivonen/encoding_rs",
@@ -37,7 +37,7 @@ const LIBRARIES: &[LibraryInfo] = &[
         name: "tao",
         version: "0.34.8",
         license: "Apache-2.0",
-        scope: "共通 (UI)",
+        scope: "設定画面 (UI)",
         purpose: "設定画面のネイティブウィンドウおよびイベントループ管理",
         copyright: "The Tauri Programme in the Commons Conservancy / The winit contributors",
         url: "https://github.com/tauri-apps/tao",
@@ -46,8 +46,8 @@ const LIBRARIES: &[LibraryInfo] = &[
         name: "wry",
         version: "0.53.5",
         license: "Apache-2.0 OR MIT",
-        scope: "共通 (UI)",
-        purpose: "OS 標準 WebView（WebView2 / WKWebView）の制御",
+        scope: "設定画面 (UI)",
+        purpose: "Windows 標準 WebView（WebView2）の制御",
         copyright: "Ngo Iok Ui & Tauri Programme within The Commons Conservancy",
         url: "https://github.com/tauri-apps/wry",
     },
@@ -56,7 +56,7 @@ const LIBRARIES: &[LibraryInfo] = &[
         version: "1.0.230",
         license: "MIT OR Apache-2.0",
         scope: "共通",
-        purpose: "統計データ・除外条件・UI 通信データのシリアライズ",
+        purpose: "除外条件・設定データのシリアライズ",
         copyright: "Erick Tryzelaar & David Tolnay",
         url: "https://github.com/serde-rs/serde",
     },
@@ -104,51 +104,6 @@ const LIBRARIES: &[LibraryInfo] = &[
         purpose: "Windows 実行ファイルへのアイコンおよびバージョン情報リソース埋め込み",
         copyright: "nabijaczleweli & contributors",
         url: "https://github.com/nabijaczleweli/rust-embed-resource",
-    },
-    LibraryInfo {
-        name: "tray-icon",
-        version: "0.21.3",
-        license: "MIT OR Apache-2.0",
-        scope: "macOS",
-        purpose: "macOS メニューバー常駐アイコンおよびメニュー制御",
-        copyright: "Tauri Programme within The Commons Conservancy",
-        url: "https://github.com/tauri-apps/tray-icon",
-    },
-    LibraryInfo {
-        name: "rfd",
-        version: "0.16.0",
-        license: "MIT",
-        scope: "macOS",
-        purpose: "macOS ネイティブのファイル選択・保存ダイアログ",
-        copyright: "Bartłomiej Maryńczak",
-        url: "https://github.com/PolyMeilex/rfd",
-    },
-    LibraryInfo {
-        name: "objc2",
-        version: "0.6.5",
-        license: "MIT",
-        scope: "macOS",
-        purpose: "Objective-C ランタイム連携",
-        copyright: "Mads Marquart & contributors",
-        url: "https://github.com/madsmtm/objc2",
-    },
-    LibraryInfo {
-        name: "objc2-app-kit",
-        version: "0.3.2",
-        license: "Zlib OR Apache-2.0 OR MIT",
-        scope: "macOS",
-        purpose: "macOS AppKit API バインディング",
-        copyright: "Mads Marquart & contributors",
-        url: "https://github.com/madsmtm/objc2",
-    },
-    LibraryInfo {
-        name: "objc2-foundation",
-        version: "0.3.2",
-        license: "MIT",
-        scope: "macOS",
-        purpose: "macOS Foundation API バインディング",
-        copyright: "Mads Marquart & contributors",
-        url: "https://github.com/madsmtm/objc2",
     },
 ];
 
@@ -263,44 +218,20 @@ freely, subject to the following restrictions:\n\n\
 3. This notice may not be removed or altered from any source distribution.",
     },
     LicenseNotice {
-        title: "option-ext（macOS 版のみ、dirs 経由）",
-        license: "MPL-2.0",
-        scope: "macOS",
-        crates: "option-ext 0.2.0",
-        url: "https://github.com/soc/option-ext",
-        text: "This software includes the option-ext crate on macOS builds,\n\
-which is licensed under the Mozilla Public License, v. 2.0 (MPL-2.0).\n\n\
-The source code for option-ext is available at:\n\
-    https://github.com/soc/option-ext\n\n\
-A copy of the Mozilla Public License, v. 2.0 can be obtained at:\n\
-    https://mozilla.org/MPL/2.0/",
-    },
-    LicenseNotice {
         title: "その他の推移的依存クレート（MIT / Apache-2.0 / BSD-3-Clause / Zlib 等）",
         license: "MIT / Apache-2.0 / BSD-3-Clause / Zlib / 0BSD / Unlicense / CC0-1.0",
-        scope: "共通・各 OS",
-        crates: "webview2-com, winreg, dpi, http, url, idna, png, flate2, moxcms, pxfm, raw-window-handle, keyboard-types, parking_lot, crossbeam-channel, core-foundation, core-graphics, muda, dirs 等",
-        url: "https://github.com/forestail/Kikyo2/blob/main/Cargo.lock",
-        text: "Kikyo2 は上記の主要クレートおよびそれらの依存クレート（Cargo.lock に記録された各オープンソースライブラリ）を使用しています。\n\
-各クレートのライセンスは主に MIT、Apache-2.0、BSD-3-Clause、Unicode-3.0、Zlib、0BSD、Unlicense、CC0-1.0（macOS 向けでは MPL-2.0 を含む）です。\n\
+        scope: "共通",
+        crates: "webview2-com, winreg, dpi, http, url, idna, png, flate2, moxcms, pxfm, raw-window-handle, keyboard-types, parking_lot, crossbeam-channel 等",
+        url: "https://github.com/KHiyowa/Popstar2/blob/main/Cargo.lock",
+        text: "Popstar は上記の主要クレートおよびそれらの依存クレート（Cargo.lock に記録された各オープンソースライブラリ）を使用しています。\n\
+各クレートのライセンスは主に MIT、Apache-2.0、BSD-3-Clause、Unicode-3.0、Zlib、0BSD、Unlicense、CC0-1.0 です。\n\
 完全な依存関係とバージョン一覧はリポジトリの Cargo.lock を参照してください。",
     },
 ];
 
 pub fn info() -> Value {
-    let os = if cfg!(windows) {
-        "Windows"
-    } else if cfg!(target_os = "macos") {
-        "macOS"
-    } else {
-        std::env::consts::OS
-    };
-    let platform = format!("{os} ({})", std::env::consts::ARCH);
-    let runtime_note = if cfg!(windows) {
-        "設定画面の表示に Microsoft Edge WebView2 Runtime を使用します。"
-    } else {
-        "設定画面の表示に Apple WebKit（WKWebView）を使用します。"
-    };
+    let platform = format!("Windows ({})", std::env::consts::ARCH);
+    let runtime_note = "設定画面の表示に Microsoft Edge WebView2 Runtime を使用します。";
     let libraries: Vec<Value> = LIBRARIES
         .iter()
         .map(|lib| {
@@ -329,17 +260,19 @@ pub fn info() -> Value {
         })
         .collect();
     json!({
-        "name": "桔梗 (Kikyo2)",
+        "name": "Popstar",
         "version": env!("CARGO_PKG_VERSION"),
         "platform": platform,
-        "author": "forestailjp@gmail.com",
-        "copyright": "Copyright (c) 2026 forestail",
+        "author": "Hiyowa Kyobashi",
+        "maintainer": "Hiyowa Kyobashi",
+        "original": "Kikyo2",
+        "originalMaintainer": "forestail",
+        "originalRepository": ORIGINAL_REPOSITORY_URL,
         "license": env!("CARGO_PKG_LICENSE"),
         "licenseText": MIT_LICENSE_TEXT,
         "repository": REPOSITORY_URL,
-        "legacyRepository": LEGACY_REPOSITORY_URL,
         "runtimeNote": runtime_note,
-        "layoutNote": "同梱されている各配列定義ファイル（layout/）は、それぞれの配列考案者による公開仕様に基づいています。出典は各定義ファイルの冒頭コメントを参照してください。",
+        "layoutNote": "配列定義は同梱されていません。使用する配列定義ファイルを別途用意し、設定画面で layout= の外部ファイルとして登録してください。",
         "libraries": libraries,
         "notices": notices,
     })
@@ -350,7 +283,7 @@ pub fn is_allowed_url(url: &str) -> bool {
         return false;
     }
     url == REPOSITORY_URL
-        || url == LEGACY_REPOSITORY_URL
+        || url == ORIGINAL_REPOSITORY_URL
         || LIBRARIES.iter().any(|lib| lib.url == url)
         || NOTICES.iter().any(|notice| notice.url == url)
 }
@@ -362,10 +295,20 @@ mod tests {
     #[test]
     fn metadata_matches_package_version_and_mit_license() {
         let data = info();
+        assert_eq!(data["name"], "Popstar");
         assert_eq!(data["version"], env!("CARGO_PKG_VERSION"));
-        assert_eq!(data["author"], "forestailjp@gmail.com");
+        assert_eq!(data["author"], "Hiyowa Kyobashi");
+        assert_eq!(data["maintainer"], "Hiyowa Kyobashi");
+        assert_eq!(data["original"], "Kikyo2");
+        assert_eq!(data["originalMaintainer"], "forestail");
+        assert_eq!(
+            data["originalRepository"],
+            "https://github.com/forestail/Kikyo2"
+        );
+        assert!(data.get("copyright").is_none());
+        assert!(data.get("legacyRepository").is_none());
         assert_eq!(data["license"], "MIT");
-        assert_eq!(data["repository"], "https://github.com/forestail/Kikyo2");
+        assert_eq!(data["repository"], "https://github.com/KHiyowa/Popstar2");
         let text = data["licenseText"].as_str().unwrap();
         assert!(text.contains("MIT License"));
         assert!(text.contains("Copyright (c) 2026 forestail"));
@@ -406,12 +349,18 @@ mod tests {
 
     #[test]
     fn allowed_urls_reject_arbitrary_or_non_https_targets() {
+        assert!(is_allowed_url("https://github.com/KHiyowa/Popstar2"));
         assert!(is_allowed_url("https://github.com/forestail/Kikyo2"));
+        assert!(is_allowed_url(
+            "https://github.com/KHiyowa/Popstar2/blob/main/Cargo.lock"
+        ));
         assert!(is_allowed_url("https://github.com/hsivonen/encoding_rs"));
         assert!(is_allowed_url(
             "https://www.apache.org/licenses/LICENSE-2.0"
         ));
         assert!(!is_allowed_url("https://example.com"));
+        assert!(!is_allowed_url("https://github.com/forestail/Kikyo"));
+        assert!(!is_allowed_url("http://github.com/KHiyowa/Popstar2"));
         assert!(!is_allowed_url("http://github.com/forestail/Kikyo2"));
         assert!(!is_allowed_url("file:///C:/Windows/notepad.exe"));
         assert!(!is_allowed_url("javascript:alert(1)"));

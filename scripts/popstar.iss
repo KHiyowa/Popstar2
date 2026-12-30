@@ -1,14 +1,15 @@
 ; Built with Inno Setup 6 from the same staging directory as the portable ZIP.
 [Setup]
-AppId=Kikyo2
-AppName=Kikyo2
+; popstar has its own AppId so Kikyo2 installations are never upgraded or removed.
+AppId=popstar
+AppName=Popstar
 AppVersion=0.1.7
 AppPublisher=forestail
 AppPublisherURL=https://github.com/forestail/Kikyo2
-DefaultDirName={localappdata}\Programs\Kikyo2
-DefaultGroupName=Kikyo2
+DefaultDirName={localappdata}\Programs\popstar
+DefaultGroupName=Popstar
 PrivilegesRequired=lowest
-UninstallDisplayIcon={app}\kikyo2.exe
+UninstallDisplayIcon={app}\popstar.exe
 CloseApplications=no
 SetupIconFile=..\crates\kikyo\assets\kikyo2.ico
 OutputBaseFilename={#SetupName}
@@ -20,5 +21,5 @@ SolidCompression=yes
 Source: "{#Stage}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\Kikyo2"; Filename: "{app}\kikyo2.exe"
-Name: "{autoprograms}\Kikyo2 settings"; Filename: "{app}\kikyo2.exe"; Parameters: "--settings"
+Name: "{autoprograms}\Popstar"; Filename: "{app}\popstar.exe"
+Name: "{autoprograms}\Popstar settings"; Filename: "{app}\popstar.exe"; Parameters: "--settings"

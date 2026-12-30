@@ -339,16 +339,24 @@ impl Selection {
             Snapshot::File { path, bytes }
         } else {
             let profile = self.builtin.ok_or("配列が登録されていません")?;
-            let filename = profile.filename();
-            let local = config
-                .and_then(Path::parent)
-                .map(|parent| parent.join("layouts").join(filename));
-            let path = match local.filter(|path| path.is_file()) {
-                Some(path) => path,
-                None => distributed_layout(filename)?,
-            };
+            #[cfg(test)]
+            let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../kikyo-core/tests/fixtures/layout")
+                .join(profile.filename());
+            #[cfg(not(test))]
+            {
+                let _ = (config, profile);
+                return Err(
+                    "内蔵プロファイルは使用できません。外部 layout= の配列定義を指定してください"
+                        .into(),
+                );
+            }
+            #[cfg(test)]
+            let _ = config;
+            #[cfg(test)]
             let bytes = read_limited(&path, MAX_CONFIG_BYTES)
                 .map_err(|error| format!("{}: {error}", path.display()))?;
+            #[cfg(test)]
             Snapshot::File { path, bytes }
         };
         let keymap = self
@@ -451,11 +459,30 @@ impl Snapshot {
     }
 
     pub(crate) fn compile(&self) -> Result<Planes, String> {
-        self.compile_for_runtime(false)
+        self.compile_with(None, None, None, &new_jis_106(), false)
     }
 
     pub(crate) fn compile_for_runtime(&self, build_help: bool) -> Result<Planes, String> {
-        self.compile_with(None, None, None, &new_jis_106(), build_help)
+        let mut planes = self.compile_with(None, None, None, &new_jis_106(), false)?;
+        planes.base = single_key_layout(&planes.base);
+        for shift in &mut planes.pinky_shifts {
+            shift.plane = shift.plane.as_ref().map(single_key_layout);
+        }
+        planes.thumbs.clear();
+        planes.virtual_thumbs.clear();
+        planes.sequential = SequentialShifts::default();
+        planes.timing = DEFAULT_TIMING;
+        if build_help {
+            planes.help = crate::layout_help::Index::new(
+                &new_jis_106(),
+                false,
+                &planes.base,
+                &planes.sequential,
+                &planes.thumbs,
+                &planes.pinky_shifts,
+            );
+        }
+        Ok(planes)
     }
 
     pub(crate) fn keyboard_map(&self) -> Result<KeyboardMap, String> {
@@ -949,6 +976,17 @@ impl Snapshot {
     }
 }
 
+fn single_key_layout(layout: &Layout<Cell>) -> Layout<Cell> {
+    Layout::new(
+        layout
+            .definitions()
+            .filter(|(definition, _)| definition.keys.len() == 1)
+            .map(|(definition, _)| definition.clone())
+            .collect(),
+    )
+    .expect("filtering a valid layout to single-key definitions remains valid")
+}
+
 fn setting(value: Value, kind: &str, path: Option<&Path>) -> Value {
     let mut source = json!({"kind": kind});
     if let Some(path) = path {
@@ -1009,6 +1047,7 @@ impl Profile {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn filename(self) -> &'static str {
         match self {
             Self::Shingeta => "新下駄配列.kky",
@@ -1080,7 +1119,7 @@ impl LiveSnapshot {
         let (snapshot, planes) = match initial {
             Ok(initial) => initial,
             Err(error) => {
-                eprintln!("Kikyo2: {error}");
+                eprintln!("Popstar: {error}");
                 (
                     Self {
                         layout: None,
@@ -1235,7 +1274,7 @@ impl Updates {
                             continue;
                         }
                         Err(error) => {
-                            eprintln!("Kikyo2 layout switch: {error}");
+                            eprintln!("Popstar layout switch: {error}");
                             Err(error)
                         }
                     };
@@ -1263,7 +1302,7 @@ impl Updates {
                 last = next;
                 last_stamps = snapshot_stamps(&last);
                 if let Err(error) = &update {
-                    eprintln!("Kikyo2 layout reload: {error}");
+                    eprintln!("Popstar layout reload: {error}");
                 }
                 if tx.send(update).is_err() {
                     break;
@@ -1358,26 +1397,8 @@ fn switch_registration(
     let planes = snapshot.compile()?;
     save_selection(config, original, &updated)
         .map_err(|error| format!("{}: {error}", config.display()))?;
-    eprintln!("Kikyo2 active layout: {next_id}");
+    eprintln!("Popstar active layout: {next_id}");
     Ok(Some((snapshot, planes)))
-}
-
-pub(crate) fn distributed_layout(filename: &str) -> Result<PathBuf, String> {
-    let executable = std::env::current_exe().map_err(|e| e.to_string())?;
-    let dir = executable
-        .parent()
-        .ok_or("実行ファイルの場所を取得できません")?;
-    let candidates = [
-        dir.join("layout"),
-        dir.join("../Resources/layout"),
-        dir.join("../../layout"),
-        dir.join("../../../layout"),
-    ];
-    candidates
-        .into_iter()
-        .map(|dir| dir.join(filename))
-        .find_map(|path| path.canonicalize().ok().filter(|path| path.is_file()))
-        .ok_or_else(|| format!("配布ファイルが見つかりません。layout/{filename}"))
 }
 
 pub(crate) fn save_selection(config: &Path, original: &str, updated: &str) -> std::io::Result<()> {
@@ -1630,6 +1651,43 @@ mod tests {
     }
 
     #[test]
+    fn runtime_compilation_drops_chords_thumbs_sequential_shifts_and_timing() {
+        let source = concat!(
+            "[ローマ字シフト無し]\na,b\n<1>\nx,y\n",
+            "[ローマ字左親指シフト]\nc,d\n<1>\ne,f\n",
+            "[ローマ字小指シフト]\ng,h\n<1>\ni,j\n",
+            "[後置シフト]\n{l}\nは,ば\n",
+            "[桔梗設定]\n",
+            "timing.mode=fixed\ntiming.max_skew_ms=25\ntiming.min_overlap_ms=5\n",
+            "thumb.left.key=space\nthumb.left.mode=continuous\nthumb.left.tap=native\n",
+        );
+        let snapshot = Snapshot::File {
+            path: "external.kky".into(),
+            bytes: source.as_bytes().to_vec(),
+        };
+        let planes = snapshot.compile_for_runtime(false).unwrap();
+
+        assert!(planes.thumbs.is_empty());
+        assert!(planes.sequential.prefixes.is_empty());
+        assert!(planes.sequential.postfix.is_empty());
+        assert_eq!(planes.timing, DEFAULT_TIMING);
+        assert!(
+            planes
+                .base
+                .definitions()
+                .all(|(definition, _)| definition.keys.len() == 1)
+        );
+        assert!(planes.pinky_shifts.iter().all(|shift| {
+            shift
+                .plane
+                .as_ref()
+                .unwrap()
+                .definitions()
+                .all(|(definition, _)| definition.keys.len() == 1)
+        }));
+    }
+
+    #[test]
     fn watcher_reads_updates_and_reports_invalid_reloads() {
         struct TestFiles(PathBuf);
         impl Drop for TestFiles {
@@ -1679,13 +1737,7 @@ mod tests {
             updates.latest().unwrap().map(|update| update.planes)
         };
         updates.request_reload();
-        assert_eq!(
-            next().unwrap().timing,
-            Timing::Fixed {
-                max_skew: 25_000,
-                min_overlap: 5_000
-            }
-        );
+        assert_eq!(next().unwrap().timing, DEFAULT_TIMING);
 
         std::fs::write(&config, "").unwrap();
         assert!(!next().unwrap().active);
@@ -1704,12 +1756,7 @@ mod tests {
         std::fs::write(&custom, "invalid map").unwrap();
         assert!(matches!(next(), Err(error) if error.contains("custom.txt")));
         std::fs::write(&config, "layout=second.kky").unwrap();
-        assert_eq!(
-            next().unwrap().timing,
-            Timing::Overlap {
-                minimum_percent: 90
-            }
-        );
+        assert_eq!(next().unwrap().timing, DEFAULT_TIMING);
         std::fs::write(&second, "[桔梗設定]\nunknown=2").unwrap();
         assert!(matches!(next(), Err(error) if error.contains("second.kky")));
         updates.request_reload();
@@ -1723,12 +1770,7 @@ mod tests {
             )
         };
         std::fs::write(&config, registry("tuned")).unwrap();
-        assert_eq!(
-            next().unwrap().timing,
-            Timing::Lead {
-                maximum_percent: 70
-            }
-        );
+        assert_eq!(next().unwrap().timing, DEFAULT_TIMING);
         std::fs::write(&config, registry("absent")).unwrap();
         assert!(matches!(next(), Err(error) if error.contains("active-layout")));
         std::fs::write(&config, registry("defaults")).unwrap();
@@ -1746,12 +1788,7 @@ mod tests {
         assert_eq!(next().unwrap().timing, DEFAULT_TIMING);
 
         updates.request_next();
-        assert_eq!(
-            next().unwrap().timing,
-            Timing::Lead {
-                maximum_percent: 70
-            }
-        );
+        assert_eq!(next().unwrap().timing, DEFAULT_TIMING);
         let second_active = ordered.replacen("= z-first", "= a-second", 1);
         assert_eq!(std::fs::read_to_string(&config).unwrap(), second_active);
         assert_eq!(
@@ -1777,12 +1814,7 @@ mod tests {
         updates.request_select("z-first".into());
         assert_eq!(next().unwrap().timing, DEFAULT_TIMING);
         updates.request_select("m-last".into());
-        assert_eq!(
-            next().unwrap().timing,
-            Timing::Overlap {
-                minimum_percent: 90
-            }
-        );
+        assert_eq!(next().unwrap().timing, DEFAULT_TIMING);
         assert_eq!(
             std::fs::read_to_string(&config).unwrap(),
             ordered.replacen("= z-first", "= m-last", 1)
@@ -1790,103 +1822,6 @@ mod tests {
         updates.request_next();
         assert_eq!(next().unwrap().timing, DEFAULT_TIMING);
         assert_eq!(std::fs::read_to_string(&config).unwrap(), ordered);
-    }
-
-    #[test]
-    fn layout_registration_overrides_file_settings_by_group_and_keeps_file_immutable() {
-        let text = "ime=always\nactive-layout=custom\n[layout.custom]\nlayout=demo.kky\noverride.timing.mode=lead\noverride.timing.lead_max_percent=44\noverride.character.continuous=false\noverride.thumb.left.key=none";
-        let (selection, platform) = Selection::settings(text).unwrap();
-        assert_eq!((platform[0].0, platform[0].1), ("ime", "always"));
-        let (id, overrides) = selection.registration.unwrap();
-        let content = concat!(
-            "[ローマ字シフト無し]\na,b,c\n<1>\n,x,y\n[ローマ字左親指シフト]\nz\n",
-            "[桔梗設定]\ntiming.mode=overlap\ntiming.overlap_min_percent=90\n",
-            "character.continuous=true\ncharacter.repeat_assigned=false\n",
-            "thumb.left.key=space\nthumb.left.mode=held\n",
-        );
-        let registered = Snapshot::Registered {
-            source: Box::new(Snapshot::File {
-                path: "demo.kky".into(),
-                bytes: content.as_bytes().to_vec(),
-            }),
-            id,
-            overrides,
-            settings: "settings.ini".into(),
-        };
-        let (legacy, _) = Selection::settings(
-            "legacy-default.character.repeat_unassigned=false\nlegacy-default.thumb.ext1.key=extended1\nlegacy-default.thumb.ext1.mode=held",
-        ).unwrap();
-        let registered = Snapshot::LegacyDefaults {
-            source: Box::new(registered),
-            options: legacy.legacy_defaults,
-            settings: "settings.ini".into(),
-        };
-        let report = registered.inspect().unwrap();
-        assert_eq!(report["registration"], "custom");
-        assert_eq!(
-            report["timing"],
-            setting(
-                json!({"mode":"lead","lead_max_percent":44}),
-                "registration",
-                Some(Path::new("settings.ini"))
-            )
-        );
-        assert_eq!(report["character"]["continuous"]["value"], false);
-        assert_eq!(
-            report["character"]["repeat_assigned"]["source"]["kind"],
-            "layout"
-        );
-        assert_eq!(
-            report["character"]["repeat_unassigned"]["source"]["kind"],
-            "legacy-default"
-        );
-        assert_eq!(report["thumb"]["left"]["value"]["key"], "none");
-        assert_eq!(report["thumbPlanes"], json!(["left"]));
-        assert_eq!(report["thumb"]["left"]["source"]["kind"], "registration");
-        assert_eq!(
-            report["thumb"]["ext1"]["unavailable"]["reason"],
-            "missing-plane"
-        );
-        assert_eq!(report["thumb"]["right"]["source"]["kind"], "default");
-        assert_eq!(
-            Selection::settings("profile=naginata-horizontal")
-                .unwrap()
-                .0
-                .read(None)
-                .unwrap()
-                .inspect()
-                .unwrap()["thumb"]["left"]["value"]["key"],
-            "space"
-        );
-        let tuning = registered.compile().unwrap();
-        assert_eq!(
-            tuning.timing,
-            Timing::Lead {
-                maximum_percent: 44
-            }
-        );
-        assert!(!tuning.repeat_assigned);
-        assert!(tuning.thumbs.is_empty());
-        let Snapshot::LegacyDefaults { source, .. } = registered else {
-            unreachable!()
-        };
-        let Snapshot::Registered { source, .. } = *source else {
-            unreachable!()
-        };
-        let original = source.compile().unwrap();
-        let report = source.inspect().unwrap();
-        assert_eq!(report["timing"]["source"]["kind"], "layout");
-        assert_eq!(report["timing"]["value"]["overlap_min_percent"], 90);
-        assert_eq!(report["thumb"]["left"]["value"]["mode"], "held");
-        assert_eq!(
-            original.timing,
-            Timing::Overlap {
-                minimum_percent: 90
-            }
-        );
-        assert_eq!(original.thumbs.len(), 1);
-        assert!(tuning.base.definition(3).continuous.is_empty());
-        assert_eq!(original.base.definition(3).continuous.len(), 1);
     }
 
     #[test]

@@ -6,7 +6,7 @@
     http-equiv="Content-Security-Policy"
     content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:"
   />
-  <title>Kikyo2 設定</title>
+  <title>Popstar 設定</title>
   <style>
     :root {
       --bg-canvas: #f3f5fa;
@@ -3164,7 +3164,7 @@
   <aside aria-label="設定メニュー">
     <div class="brand">
       <img src="data:image/x-icon;base64,ICON_DATA" alt="" />
-      <span class="brand-name">桔梗（Kikyo2）</span>
+      <span class="brand-name">Popstar</span>
     </div>
 
     <div class="nav-groups">
@@ -3179,19 +3179,6 @@
               <path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 12.5h.01M10 12.5h.01M14 12.5h.01M18 12.5h.01M8 16h8" />
             </svg>
             <span>配列</span>
-          </button>
-          <button class="nav-btn" data-page="timing">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <circle cx="12" cy="13" r="8" />
-              <path d="M10 2h4M12 5V2M12 13l3-3.5" />
-            </svg>
-            <span>同時打鍵</span>
-          </button>
-          <button class="nav-btn" data-page="shift">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M4 9V6h15l-3-3M20 15v3H5l3 3" />
-            </svg>
-            <span>シフトキー</span>
           </button>
         </div>
       </div>
@@ -3216,14 +3203,8 @@
       </div>
 
       <div class="nav-group">
-        <div class="nav-group-label">分析と管理</div>
+        <div class="nav-group-label">設定</div>
         <div class="nav-list">
-          <button class="nav-btn" data-page="statistics">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M4 19h16M7 16v-5M12 16V7M17 16v-8" />
-            </svg>
-            <span>統計・打鍵診断</span>
-          </button>
           <button class="nav-btn" data-page="advanced">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M3 7h6m4 0h8M3 17h11m4 0h3" />
@@ -3243,7 +3224,7 @@
               <circle cx="12" cy="12" r="9" />
               <path d="M12 16v-4M12 8h.01" />
             </svg>
-            <span>桔梗について</span>
+            <span>Popstar について</span>
           </button>
         </div>
       </div>
@@ -3256,7 +3237,7 @@
         id="power-card"
         role="switch"
         aria-checked="false"
-        aria-label="Kikyo2 のキー置換を有効・一時停止"
+        aria-label="Popstar のキー置換を有効・一時停止"
         disabled
       >
         <div class="power-card-top">
@@ -3376,7 +3357,10 @@
 
     const diagnosticNotes = { expected: "", actual: "", reproduction: "" };
     let diagnosticRefresh;
-    const send = (op) => window.ipc.postMessage(JSON.stringify({ op, text }));
+    const send = (op) => {
+      if (op === "diagnostic-save" || op.startsWith("statistics-")) return;
+      window.ipc.postMessage(JSON.stringify({ op, text }));
+    };
     const openExternalUrl = (url) =>
       window.ipc.postMessage(JSON.stringify({ op: "open-url", url }));
     const profiles = {
@@ -3984,7 +3968,7 @@
 
     const baseSourceLabel = {
       layout: "配列の初期値",
-      default: "Kikyo2 の既定値",
+      default: "Popstar の既定値",
       "legacy-default": "旧版から引き継いだ値",
     };
 
@@ -4744,6 +4728,14 @@
       }
 
       const body = el(card, "div", { class: "card-body" });
+      if (get("profile", id) && !get("layout", id)) {
+        el(
+          body,
+          "p",
+          { class: "hint-note" },
+          "内蔵プロファイルは使用できません。配列定義ファイルを別途用意し、「定義ファイルを追加」から layout= の外部ファイルとして登録してください。",
+        );
+      }
       if (!id && !get("layout") && !get("profile")) {
         const empty = el(card, "div", { class: "empty-state" });
         body.remove();
@@ -8101,8 +8093,8 @@
           await confirmDialog({
             title: startup ? "自動起動の登録を解除" : "ログイン時の自動起動に登録",
             message: startup
-              ? "Kikyo2 の自動起動登録を解除しますか？"
-              : "この設定ファイルで Kikyo2 を自動起動しますか？",
+              ? "Popstar の自動起動登録を解除しますか？"
+              : "この設定ファイルで Popstar を自動起動しますか？",
             confirmText: startup ? "登録を解除" : "自動起動に登録",
             danger: startup,
           })
@@ -9446,9 +9438,9 @@
           };
         }
         el(traceControls, "button", { type: "button", class: "btn btn-sm btn-primary" }, "診断レポートを保存")
-          .onclick = () => window.ipc.postMessage(JSON.stringify({ op: "diagnostic-save", notes: diagnosticNotes }));
+          .onclick = () => {};
       } else if (statistics.diagnosticFinished) {
-        el(traceBody, "p", { class: "hint-note" }, "記録を保存できませんでした。Kikyo2 の常駐を確認して、もう一度記録してください。");
+        el(traceBody, "p", { class: "hint-note" }, "記録を保存できませんでした。Popstar の常駐を確認して、もう一度記録してください。");
       }
 
       candidates.onchange = () => {
@@ -9496,7 +9488,7 @@
           !(await confirmDialog({
             title: "INI ファイルを直接編集する",
             message:
-              "INI の直接編集はメンテナンス用です。設定に不整合が生じると、桔梗が正常に動作しなくなることがあります。一部の変更は桔梗の再起動後に反映されます。\n\nリスクを理解したうえで編集を開始しますか？",
+              "INI の直接編集はメンテナンス用です。設定に不整合が生じると、Popstar が正常に動作しなくなることがあります。一部の変更は Popstar の再起動後に反映されます。\n\nリスクを理解したうえで編集を開始しますか？",
             confirmText: "編集を開始",
             danger: true,
           }))
@@ -9536,7 +9528,7 @@
     /* ==================== PAGE: ABOUT ==================== */
     function drawAboutPage() {
       const { inner } = pageFrame(
-        "桔梗について",
+        "Popstar について",
         "バージョン情報、作者情報、ライセンス、および使用しているライブラリの情報です。",
         aboutInfo ? "v" + aboutInfo.version : null,
       );
@@ -9558,7 +9550,7 @@
       }
       const heroBody = el(hero, "div", { class: "about-hero-body" });
       const heroTitle = el(heroBody, "h2", { class: "about-hero-title" });
-      el(heroTitle, "span", {}, aboutInfo.name || "桔梗 (Kikyo2)");
+      el(heroTitle, "span", {}, aboutInfo.name || "Popstar");
       makeBadge(heroTitle, "v" + aboutInfo.version, "accent");
       makeBadge(heroTitle, (aboutInfo.license || "MIT") + " License", "success");
       el(
@@ -9580,10 +9572,24 @@
         el(null, "span", { class: "about-value about-mono" }, aboutInfo.version),
       );
       addInfoRow(
-        "作者",
-        aboutInfo.copyright || "",
-        el(null, "span", { class: "about-value" }, aboutInfo.author),
+        "メンテナ",
+        "",
+        el(null, "span", { class: "about-value" }, aboutInfo.maintainer || aboutInfo.author),
       );
+      if (aboutInfo.original) {
+        addInfoRow(
+          "オリジナル",
+          "本ソフトウェアの元となったアプリケーションと元のメンテナ",
+          el(
+            null,
+            "span",
+            { class: "about-value" },
+            aboutInfo.originalMaintainer
+              ? `${aboutInfo.original}（元メンテナ: ${aboutInfo.originalMaintainer}）`
+              : aboutInfo.original,
+          ),
+        );
+      }
       addInfoRow(
         "ライセンス",
         "オープンソースソフトウェア（MIT License）",
@@ -9599,15 +9605,15 @@
         repoBtn.onclick = () => openExternalUrl(aboutInfo.repository);
         addInfoRow("リポジトリ", "ソースコード・リリース・課題報告", repoBtn);
       }
-      if (aboutInfo.legacyRepository) {
-        const legacyBtn = el(
+      if (aboutInfo.originalRepository) {
+        const originalBtn = el(
           null,
           "button",
           { type: "button", class: "about-link", title: "ブラウザーで開く" },
-          aboutInfo.legacyRepository,
+          aboutInfo.originalRepository,
         );
-        legacyBtn.onclick = () => openExternalUrl(aboutInfo.legacyRepository);
-        addInfoRow("関連プロジェクト", "配列資産・移行元の旧 Kikyo リポジトリ", legacyBtn);
+        originalBtn.onclick = () => openExternalUrl(aboutInfo.originalRepository);
+        addInfoRow("オリジナルプロジェクト", "本ソフトウェアの元となった Kikyo2 のリポジトリ", originalBtn);
       }
 
       // 2. MIT License Full Text Card
@@ -9620,7 +9626,7 @@
         licHeadText,
         "p",
         { class: "card-subtitle" },
-        "本ソフトウェア（Kikyo2）は MIT License の条件の下で利用・改変・再配布できます。",
+        "本ソフトウェア（Popstar）は MIT License の条件の下で利用・改変・再配布できます。",
       );
       const licBody = el(licenseCard, "div", { class: "card-body-pad" });
       el(licBody, "pre", { class: "license-pre" }, aboutInfo.licenseText || "");
@@ -9636,7 +9642,7 @@
         libsHeadText,
         "p",
         { class: "card-subtitle" },
-        "Kikyo2 の開発・動作に使用している直接依存クレートとライセンス情報です。",
+        "Popstar の開発・動作に使用している直接依存クレートとライセンス情報です。",
       );
 
       const libList = el(libsCard, "div", { class: "about-lib-list" });
@@ -9733,6 +9739,7 @@
 
     /* ==================== RENDER DISPATCHER ==================== */
     function draw() {
+      if (!new Set(["layout", "startup", "exclusions", "advanced", "about"]).has(page)) page = "layout";
       const previousManagement = main.querySelector(".layout-management");
       if (previousManagement) layoutManagementOpen = previousManagement.open;
       tabs.forEach((t) => t.classList.toggle("active", t.dataset.page === page));
@@ -9744,11 +9751,8 @@
       updateSidebarMeta();
 
       if (page === "layout") return drawLayoutPage(id, ids);
-      if (page === "timing") return drawTimingPage(id, ids);
-      if (page === "shift") return drawShiftPage(id, ids);
       if (page === "startup") return drawStartupPage();
       if (page === "exclusions") return drawExclusions();
-      if (page === "statistics") return drawStatistics();
       if (page === "advanced") return drawAdvancedPage();
       if (page === "about") return drawAboutPage();
     }
@@ -9761,8 +9765,7 @@
         page = nextPage;
         main.scrollTop = 0;
         draw();
-        if (page === "statistics") send("statistics-read");
-        else if (page === "about") {
+        if (page === "about") {
           if (!aboutInfo) send("about");
         } else check();
       };

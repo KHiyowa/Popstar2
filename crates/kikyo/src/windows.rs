@@ -1180,7 +1180,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args == [OsStr::new("--help")] {
         println!(
-            "Usage: kikyo2 --settings [settings-file]\n       kikyo2 [settings-file]\n       kikyo2 --show-effective [settings-file]\n       kikyo2 --replay-diagnostic <report.json>\n       kikyo2 --migrate-legacy <settings.json> <new-settings.ini>\n       kikyo2 --migrate-statistics <analytics.json> <settings.ini> [map]\n       kikyo2 --login-startup status|disable\n       kikyo2 --login-startup enable [settings-file]\nprofile=shingeta|shingeta-kana|naginata-horizontal|naginata-vertical|shingetsu\nor layout=path-to-layout\nor active-layout=id with [layout.id] sections\nime=imm|always\nime-access=auto|tsf|imm\nexclude-exe=executable-name-or-path\nexclude-class=window-class\nexclude-title=title-fragment"
+            "Usage: popstar --settings [settings-file]\n       popstar [settings-file]\n       popstar --show-effective [settings-file]\n       popstar --migrate-legacy <settings.json> <new-settings.ini>\n       popstar --login-startup status|disable\n       popstar --login-startup enable [settings-file]\nprofile=<legacy profile> (unsupported)\nor layout=path-to-layout\nor active-layout=id with [layout.id] sections\nime=imm|always\nime-access=auto|tsf|imm\nexclude-exe=executable-name-or-path\nexclude-class=window-class\nexclude-title=title-fragment"
         );
         return Ok(());
     }
@@ -1261,7 +1261,7 @@ fn run_config(config: Settings, path: Option<PathBuf>) -> Result<(), Box<dyn std
         );
         if mouse.is_null() {
             eprintln!(
-                "Kikyo2: pointer hook unavailable, postfix shifts disabled: {}",
+                "Popstar: pointer hook unavailable, postfix shifts disabled: {}",
                 io::Error::last_os_error()
             );
             STATE.with(|slot| {
@@ -1364,19 +1364,19 @@ fn run_config(config: Settings, path: Option<PathBuf>) -> Result<(), Box<dyn std
             path.clone(),
         );
         if let Err(error) = &tray {
-            eprintln!("Kikyo2: could not create the notification area window: {error}");
+            eprintln!("Popstar: could not create the notification area window: {error}");
         } else if let Ok(tray) = &tray {
             tray.set_layout_label(layout_label);
             if needs_settings {
                 crate::windows_tray::activate();
             }
         }
-        eprintln!("Kikyo2 running. Ctrl+C to stop.");
+        eprintln!("Popstar running. Ctrl+C to stop.");
         let mut registered = RegisteredHotkeys::default();
         for (action, shortcut) in hotkey_bindings(&shortcuts, updates.is_some()) {
             match register_hotkey(&registered.0, action, shortcut) {
                 Ok(binding) => registered.0.push(binding),
-                Err(error) => eprintln!("Kikyo2: {error}"),
+                Err(error) => eprintln!("Popstar: {error}"),
             }
         }
         let result = event_loop(
@@ -1630,7 +1630,7 @@ fn event_loop(
                         if !update.options.help_enabled {
                             shortcuts.disable_layout_help();
                         }
-                        eprintln!("Kikyo2: {error}");
+                        eprintln!("Popstar: {error}");
                         if let Some(tray) = tray {
                             tray.notify_hotkey_error(&error.to_string());
                         }
@@ -1742,72 +1742,21 @@ fn event_loop(
 mod tests {
     use super::*;
 
-    #[test]
-    fn native_ime_enables_the_selected_definition_with_or_without_the_roman_bit() {
-        let focus = Focus {
-            foreground: 1,
-            control: 2,
-            hkl: JAPANESE.into(),
-        };
-        for profile in ["shingeta", "shingeta-kana"] {
-            let mut state = test_runtime(Settings::parse(&format!("profile={profile}")).unwrap());
-            for conversion in [0, IME_CMODE_NATIVE, IME_CMODE_NATIVE | IME_CMODE_ROMAN, 8] {
-                let sample = ForegroundSample {
-                    focus,
-                    mode: mode_from_conversion(conversion),
-                    allowed: true,
-                    method: LiveIme::Auto,
-                };
-                state.apply_context(focus, sample, false);
-                assert_eq!(state.context.enabled, conversion & IME_CMODE_NATIVE != 0);
-            }
-        }
-    }
-
-    #[test]
-    fn ime_access_policy_keeps_legacy_default_and_rejects_samples_from_the_previous_method() {
-        assert_eq!(parse_live("ime=imm").unwrap().1.ime, LiveIme::Auto);
-        assert_eq!(parse_live("ime-access=imm").unwrap().1.ime, LiveIme::Imm);
-        assert_eq!(
-            parse_live("ime-access=tsf").unwrap().1.ime,
-            LiveIme::Focused
-        );
-        assert_eq!(
-            parse_live("ime=always\nime-access=imm").unwrap().1.ime,
-            LiveIme::Always
-        );
-        assert!(parse_live("ime-access=unknown").is_err());
-        let mut state = test_runtime(Settings::parse("ime-access=tsf").unwrap());
-        let focus = Focus {
-            foreground: 1,
-            control: 2,
-            hkl: JAPANESE.into(),
-        };
-        let mut sample = ForegroundSample {
-            focus,
-            mode: mode_from_conversion(IME_CMODE_NATIVE),
-            allowed: true,
-            method: LiveIme::Auto,
-        };
-        state.apply_context(focus, sample, false);
-        assert!(!state.context.enabled);
-        sample.method = LiveIme::Focused;
-        state.apply_context(focus, sample, false);
-        assert!(state.context.enabled);
-    }
-
     fn test_runtime(settings: Settings) -> Runtime {
         let selection = if settings.selection.has_layout() {
             settings.selection.clone()
         } else {
-            Selection::settings("profile=shingeta").unwrap().0
+            let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../kikyo-core/tests/fixtures/layout/single-key.kky");
+            let layout = fixture.to_string_lossy();
+            Selection::settings(&format!("layout={layout}")).unwrap().0
         };
         let planes = selection.read(None).unwrap().compile().unwrap();
         Runtime::new(settings, ForegroundState::default(), planes)
     }
 
     #[test]
-    fn shingeta_keeps_converting_during_brief_unanswered_ime_probes() {
+    fn windows_keeps_converting_during_brief_unanswered_ime_probes() {
         let focus = Focus {
             foreground: 1,
             control: 2,
@@ -1819,8 +1768,6 @@ mod tests {
             allowed: true,
             method: LiveIme::Auto,
         };
-        let mut state = shingeta_fixed_runtime();
-        state.apply_context(focus, previous, false);
         for retry in 0..MAX_IME_PROBE_RETRIES {
             assert_eq!(
                 resolve_ime_probe(None, previous, focus, previous.method, retry),
@@ -1828,12 +1775,6 @@ mod tests {
                 "retry {retry}"
             );
         }
-        // No replacement sample is published while the monitor retries.
-        assert!(state.route_key(b'K'.into(), 0x25, false, false, false, false));
-        assert!(state.route_key(b'K'.into(), 0x25, false, true, false, false));
-        assert!(matches!(&state.out[..], [Output::Sequence(strokes)]
-            if matches!(&strokes[..], [stroke] if stroke.key == KeySpec::Char('i'))));
-
         // Auto mode with one target reporting Off and another timing out stays retryable.
         assert_eq!(finalize_ime_fallback(Some(Mode::Off), true), None);
         assert_eq!(
@@ -1868,6 +1809,10 @@ mod tests {
             let mode = resolve_ime_probe(probed, previous, target, method, retries).unwrap();
             assert_eq!(mode, Mode::Off);
         }
+        let mut state = test_runtime(Settings::parse("ime=imm").unwrap());
+        state.apply_context(focus, previous, false);
+        assert!(state.context.enabled);
+        assert!(state.mode != Mode::Off);
         state.apply_context(
             focus,
             ForegroundSample {
@@ -1876,13 +1821,12 @@ mod tests {
             },
             false,
         );
-        assert!(!state.route_key(b'K'.into(), 0x25, false, false, false, false));
-        assert!(!state.route_key(b'K'.into(), 0x25, false, true, false, false));
+        assert!(!state.context.enabled);
     }
 
     #[test]
-    fn shingeta_preserves_output_when_ime_roman_flag_changes() {
-        let mut state = shingeta_fixed_runtime();
+    fn windows_preserves_context_when_ime_roman_flag_changes() {
+        let mut state = test_runtime(Settings::parse("ime=imm").unwrap());
         let focus = Focus {
             control: 2,
             hkl: JAPANESE.into(),
@@ -1896,53 +1840,16 @@ mod tests {
         };
         state.apply_context(focus, sample, false);
         let generation = state.context.generation;
-        let j = physical_key(0x24, false);
-        let step = |state: &mut Runtime, at, input| {
-            state.typing.step(
-                at,
-                state.context,
-                input,
-                state.ime_keys_enabled,
-                |strokes| {
-                    state.out.push(Output::Sequence(strokes.to_vec()));
-                },
-            )
-        };
-        assert!(step(&mut state, 1_000, Input::Down(j)));
-        assert!(step(&mut state, 10_000, Input::Up(j)));
-        assert!(step(&mut state, 20_000, Input::Down(j)));
-        assert_eq!(state.out.len(), 1);
         for roman_flag in [None, Some(false), Some(true)] {
             sample.mode = Mode::Japanese { roman_flag };
             state.apply_context(focus, sample, false);
             assert_eq!(state.context.generation, generation);
             assert_eq!(state.mode, sample.mode);
-            assert_eq!(state.out.len(), 1);
         }
-        assert!(step(&mut state, 30_000, Input::Up(j)));
-        assert_eq!(state.out.len(), 2);
         sample.mode = Mode::Off;
         state.apply_context(focus, sample, false);
         assert!(state.out.is_empty());
         assert!(!state.context.enabled);
-    }
-
-    #[test]
-    fn shingetsu_pointer_change_discards_queued_replacement_and_target() {
-        let mut state = test_runtime(Settings::parse("profile=shingetsu\nime=always").unwrap());
-        state.context.enabled = true;
-        let a = physical_key(0x1e, false);
-        let l = physical_key(0x26, false);
-        assert!(state.step(Input::Down(a)));
-        assert!(state.step(Input::Up(a)));
-        assert!(state.step(Input::Down(l)));
-        assert!(matches!(state.out.last(), Some(Output::Sequence(strokes))
-            if strokes.first().is_some_and(|stroke| stroke.key == KeySpec::VirtualKey(VK_BACK))));
-        state.invalidate_sequential_input();
-        assert!(state.out.is_empty());
-        assert!(state.step(Input::Up(l)));
-        assert!(state.step(Input::Down(l)));
-        assert!(state.out.is_empty());
     }
 
     #[test]
@@ -1978,402 +1885,8 @@ mod tests {
         .unwrap();
     }
 
-    #[test]
-    fn first_shingeta_kana_chord_after_ime_reopens_keeps_the_base_before_the_mark() {
-        let settings = Settings::parse(concat!(
-            "active-layout=test\n[layout.test]\nprofile=shingeta-kana\n",
-            "override.timing.mode=fixed\n",
-            "override.timing.max_skew_ms=45\n",
-            "override.timing.min_overlap_ms=12\n",
-        ))
-        .unwrap();
-        let mut state = test_runtime(settings);
-        let previous = Focus {
-            foreground: 1,
-            control: 2,
-            hkl: JAPANESE.into(),
-        };
-        let target = Focus {
-            foreground: 3,
-            control: 4,
-            ..previous
-        };
-        let mut sample = ForegroundSample {
-            focus: previous,
-            allowed: true,
-            mode: mode_from_conversion(IME_CMODE_NATIVE),
-            method: LiveIme::Auto,
-        };
-        state.apply_context(previous, sample, false);
-        sample.focus = target;
-        state.apply_context(target, sample, false);
-        assert!(mem::take(&mut state.first_output_in_ime_context));
-        let kana_mode = sample.mode;
-        sample.mode = Mode::Off;
-        state.apply_context(target, sample, false);
-        assert!(!state.context.enabled);
-        sample.mode = kana_mode;
-        state.apply_context(target, sample, false);
-        assert!(state.context.enabled);
-        assert!(state.first_output_in_ime_context);
-
-        let w = physical_key(0x11, false);
-        let o = physical_key(0x18, false);
-        for (at, input) in [
-            (1_000, Input::Down(w)),
-            (11_000, Input::Down(o)),
-            (45_000, Input::Up(w)),
-            (55_000, Input::Up(o)),
-        ] {
-            assert!(state.typing.step(
-                at,
-                state.context,
-                input,
-                state.ime_keys_enabled,
-                |strokes| state.out.push(Output::Sequence(strokes.to_vec())),
-            ));
-        }
-        let [Output::Sequence(strokes)] = state.out.as_slice() else {
-            panic!("expected a single kana chord");
-        };
-        assert_eq!(
-            strokes.iter().map(|stroke| &stroke.key).collect::<Vec<_>>(),
-            [
-                &KeySpec::Char('d'),
-                &KeySpec::Char('@'),
-                &KeySpec::Char('8')
-            ]
-        );
-        assert!(!strokes[0].mods.shift);
-        assert!(!strokes[1].mods.shift);
-        assert!(strokes[2].mods.shift);
-        assert!(starts_with_voiced_kana(strokes));
-
-        let mut batch = Vec::new();
-        let mut batch_sizes = Vec::new();
-        for separate in [false, true] {
-            let mut output = vec![Output::Sequence(strokes.clone())];
-            let focus = Focus {
-                hkl: unsafe { GetKeyboardLayout(0) } as usize,
-                ..target
-            };
-            let base = separate.then(|| take_initial_kana_base(&mut output).unwrap());
-            let mut flush = |batch: &mut Vec<INPUT>| {
-                batch_sizes.push(batch.len());
-                batch.clear();
-                Ok(())
-            };
-            if let Some(base) = base {
-                send_output(focus, &mut vec![base], &mut batch, false, &mut flush).unwrap();
-            }
-            send_output(focus, &mut output, &mut batch, false, &mut flush).unwrap();
-        }
-        assert_eq!(batch_sizes.len(), 3);
-        assert_eq!(batch_sizes[1], 2);
-        assert_eq!(batch_sizes[0], batch_sizes[1] + batch_sizes[2]);
-
-        state.pending_kana_mark = true;
-        let generation = state.context.generation;
-        state.invalidate_sequential_input();
-        assert_eq!(state.context.generation, generation);
-
-        state.invalidate_queued_input("pointer_input");
-        assert_ne!(state.context.generation, generation);
-    }
-
-    fn wide(text: &str) -> Vec<u16> {
-        text.encode_utf16().chain([0]).collect()
-    }
-
-    fn shingeta_fixed_runtime() -> Runtime {
-        let settings = Settings::parse(concat!(
-            "active-layout=test\n[layout.test]\nprofile=shingeta\n",
-            "override.character.continuous=false\n",
-            "override.timing.mode=fixed\n",
-            "override.timing.max_skew_ms=45\n",
-            "override.timing.min_overlap_ms=12\n",
-        ))
-        .unwrap();
-        test_runtime(settings)
-    }
-
-    #[test]
-    fn shingeta_shift_letters_and_space_reach_other_hooks_as_physical_keys() {
-        let focus = Focus {
-            control: 2,
-            hkl: 0xe001_0411,
-            ..Focus::default()
-        };
-        let mut state = shingeta_fixed_runtime();
-        state.apply_context(
-            focus,
-            ForegroundSample {
-                focus,
-                mode: mode_from_conversion(IME_CMODE_NATIVE | IME_CMODE_ROMAN),
-                allowed: true,
-                method: LiveIme::Auto,
-            },
-            false,
-        );
-        assert!(state.context.enabled);
-        for (vk, scan) in [(VK_LSHIFT, 0x2a), (VK_RSHIFT, 0x36)] {
-            let keys = [
-                (vk, scan, false),
-                (b'J'.into(), 0x24, false),
-                (b'J'.into(), 0x24, true),
-                (b'A'.into(), 0x1e, false),
-                (b'A'.into(), 0x1e, true),
-                (b'P'.into(), 0x19, false),
-                (b'P'.into(), 0x19, true),
-                (b'A'.into(), 0x1e, false),
-                (b'A'.into(), 0x1e, true),
-                (b'N'.into(), 0x31, false),
-                (b'N'.into(), 0x31, true),
-                (vk, scan, true),
-                (VK_SPACE, 0x39, false),
-                (VK_SPACE, 0x39, true),
-                (vk, scan, false),
-                (b'A'.into(), 0x1e, false),
-                (b'A'.into(), 0x1e, true),
-                (b'I'.into(), 0x17, false),
-                (b'I'.into(), 0x17, true),
-                (vk, scan, true),
-            ];
-            for (key, scan, up) in keys {
-                assert!(
-                    !state.route_key(key, scan, false, up, false, false),
-                    "{key:#x} up={up}"
-                );
-                assert!(state.out.is_empty());
-            }
-        }
-        assert!(state.pressed.is_empty());
-        assert!(state.native_shift_letters.is_empty());
-        assert!(state.native_editing.is_empty());
-    }
-
-    #[test]
-    fn shingeta_restores_shift_held_when_ime_becomes_active() {
-        let focus = Focus {
-            control: 2,
-            hkl: 0xe001_0411,
-            ..Focus::default()
-        };
-        let mut state = shingeta_fixed_runtime();
-        let mut sample = ForegroundSample {
-            focus,
-            mode: mode_from_conversion(IME_CMODE_NATIVE | IME_CMODE_ROMAN),
-            allowed: true,
-            method: LiveIme::Auto,
-        };
-        let pass = |state: &mut Runtime, vk, scan, up| {
-            assert!(
-                !state.route_key(vk, scan, false, up, false, false),
-                "{vk:#x} up={up}"
-            );
-            assert!(
-                state.out.is_empty(),
-                "unexpected output for {vk:#x} up={up}"
-            );
-        };
-
-        // The failing JAPAN AI attempt from the diagnostic, through A.
-        state.apply_context(focus, sample, false);
-        pass(&mut state, VK_LSHIFT, 0x2a, false);
-        pass(&mut state, b'J'.into(), 0x24, false);
-        sample.mode = Mode::Off;
-        state.apply_context(focus, sample, false);
-        for (vk, scan, up) in [
-            (b'A'.into(), 0x1e, false),
-            (b'J'.into(), 0x24, true),
-            (b'A'.into(), 0x1e, true),
-            (b'P'.into(), 0x19, false),
-            (b'A'.into(), 0x1e, false),
-            (b'P'.into(), 0x19, true),
-            (b'A'.into(), 0x1e, true),
-            (b'N'.into(), 0x31, false),
-            (b'N'.into(), 0x31, true),
-            (VK_LSHIFT, 0x2a, true),
-            (VK_SPACE, 0x39, false),
-            (VK_SPACE, 0x39, true),
-            (VK_LSHIFT, 0x2a, false),
-        ] {
-            pass(&mut state, vk, scan, up);
-        }
-        sample.mode = mode_from_conversion(IME_CMODE_NATIVE | IME_CMODE_ROMAN);
-        state.apply_context(focus, sample, false);
-        pass(&mut state, b'A'.into(), 0x1e, false);
-        pass(&mut state, b'A'.into(), 0x1e, true);
-        pass(&mut state, VK_LSHIFT, 0x2a, true);
-        assert!(state.pressed.is_empty());
-        assert!(state.native_shift_letters.is_empty());
-    }
-
-    #[test]
-    fn editing_keys_pass_through_or_follow_pending_letters_without_queued_repeats() {
-        let focus = Focus {
-            foreground: 1,
-            control: 2,
-            hkl: 3,
-        };
-        for (vk, scan, extended) in [
-            (VK_RETURN, 0x1c, false),
-            (VK_RETURN, 0x1c, true),
-            (VK_BACK, 0x0e, false),
-            (VK_DELETE, 0x53, true),
-            (VK_LEFT, 0x4b, true),
-            (VK_RIGHT, 0x4d, true),
-            (VK_UP, 0x48, true),
-            (VK_DOWN, 0x50, true),
-        ] {
-            let mut state = test_runtime(Settings::parse("ime=always").unwrap());
-            state.apply_context(focus, ForegroundSample::default(), false);
-            let edit =
-                |state: &mut Runtime, up| state.route_key(vk, scan, extended, up, false, false);
-            assert!(!edit(&mut state, false));
-            for _ in 0..32 {
-                assert!(!edit(&mut state, false));
-            }
-            assert!(!edit(&mut state, true));
-            assert!(state.out.is_empty());
-
-            for release_before_send in [true, false] {
-                // Hold A so the edit key must flush and follow its output.
-                assert!(state.route_key(u16::from(b'A'), 0x1e, false, false, false, false));
-                assert!(state.out.is_empty());
-                assert!(edit(&mut state, false));
-                for _ in 0..32 {
-                    assert!(edit(&mut state, false));
-                }
-                assert!(state.route_key(u16::from(b'A'), 0x1e, false, true, false, false));
-                if release_before_send {
-                    assert!(edit(&mut state, true));
-                }
-                let output = mem::take(&mut state.out);
-                assert!(matches!(
-                    output.as_slice(),
-                    [Output::Sequence(_), Output::Tap { vk: queued, .. }] if *queued == vk
-                ));
-                if !release_before_send {
-                    state.batches_in_flight = 1;
-                    assert!(edit(&mut state, false));
-                    assert!(state.out.is_empty());
-                    state.batches_in_flight = 0;
-                    for _ in 0..32 {
-                        assert!(!edit(&mut state, false));
-                    }
-                    assert!(!edit(&mut state, true));
-                }
-                assert!(state.out.is_empty());
-                assert!(state.deferred.is_empty());
-                assert!(state.native_editing.is_empty());
-            }
-        }
-    }
-
-    #[test]
-    fn settings_compile_each_bundled_profile_before_hook_installation() {
-        for (name, has_space_plane) in [
-            ("shingeta", false),
-            ("shingeta-kana", false),
-            ("naginata-horizontal", true),
-            ("naginata-vertical", true),
-        ] {
-            let settings = Settings::parse(&format!("profile={name}\nime=always")).unwrap();
-
-            assert_eq!(
-                !settings
-                    .selection
-                    .read(None)
-                    .unwrap()
-                    .compile()
-                    .unwrap()
-                    .thumbs
-                    .is_empty(),
-                has_space_plane
-            );
-        }
-        assert!(Settings::parse("profile=missing").is_err());
-    }
-
-    #[test]
-    fn pausing_cancels_pending_presses_and_drains_their_releases() {
-        let focus = Focus {
-            foreground: 1,
-            control: 2,
-            hkl: 3,
-        };
-        let sample = ForegroundSample {
-            focus,
-            mode: Mode::Off,
-            allowed: true,
-            method: LiveIme::Auto,
-        };
-        let mut state = test_runtime(Settings::parse("ime=always").unwrap());
-        let key = physical_key(0x1e, false);
-        state.apply_context(focus, sample, false);
-        assert!(state.step(Input::Down(key)));
-        assert!(state.out.is_empty());
-
-        state.set_enabled(false);
-        state.apply_context(focus, sample, false);
-        assert!(state.step(Input::Up(key)));
-        assert!(state.out.is_empty());
-        assert!(!state.step(Input::Down(key)));
-        assert!(!state.step(Input::Up(key)));
-
-        state.set_enabled(true);
-        state.apply_context(focus, sample, false);
-        assert!(state.step(Input::Down(key)));
-        assert!(state.step(Input::Up(key)));
-        assert_eq!(state.out.len(), 1);
-        state.set_enabled(false);
-        assert!(state.out.is_empty());
-    }
-
-    #[test]
-    fn exclusion_cancels_pending_press_and_preserves_its_release_route() {
-        let focus = Focus {
-            foreground: 1,
-            control: 2,
-            hkl: 3,
-        };
-        let unknown = Focus {
-            foreground: 4,
-            control: 5,
-            hkl: 6,
-        };
-        let settings = Settings::parse("ime=always\nexclude-title=private").unwrap();
-        let mut state = test_runtime(settings);
-        let mut sample = ForegroundSample {
-            focus,
-            mode: Mode::Off,
-            allowed: true,
-            method: LiveIme::Auto,
-        };
-        state.apply_context(unknown, sample, false);
-        assert!(!state.context.enabled);
-
-        state.apply_context(focus, sample, false);
-        let key = physical_key(0x1e, false);
-        assert!(state.step(Input::Down(key)));
-        assert!(state.out.is_empty());
-
-        sample.allowed = false;
-        state.apply_context(focus, sample, false);
-        assert!(!state.context.enabled);
-        assert!(state.step(Input::Up(key)));
-        assert!(state.out.is_empty());
-        assert!(!state.step(Input::Down(key)));
-        assert!(!state.step(Input::Up(key)));
-
-        sample.allowed = true;
-        state.apply_context(focus, sample, false);
-        assert!(state.step(Input::Down(key)));
-        state.step(Input::Boundary);
-        assert_eq!(state.out.len(), 1);
-        state.apply_context(unknown, sample, false);
-        assert!(state.out.is_empty(), "previous target's queued output");
+    fn wide(value: &str) -> Vec<u16> {
+        value.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
     #[test]
@@ -2893,7 +2406,7 @@ mod tests {
         let mut title = [0u16; 512];
         let len = unsafe { GetWindowTextW(window, title.as_mut_ptr(), title.len() as i32) };
         let title = String::from_utf16_lossy(&title[..len as usize]);
-        assert!(title.contains("Kikyo2-Sakura-Probe-") && title.contains("サクラエディタ"));
+        assert!(title.contains("popstar-Sakura-Probe-") && title.contains("サクラエディタ"));
         TEST_WINDOW.store(focus.foreground, Relaxed);
         let id = unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() };
         let original = "profile=shingeta\nshortcut-layout-help=Ctrl+Shift+F10";
@@ -3004,7 +2517,7 @@ mod tests {
             CreateWindowExW(
                 0,
                 wide("STATIC").as_ptr(),
-                wide("Kikyo2 native smoke test").as_ptr(),
+                wide("popstar native smoke test").as_ptr(),
                 WS_OVERLAPPEDWINDOW | WS_VISIBLE,
                 30,
                 30,

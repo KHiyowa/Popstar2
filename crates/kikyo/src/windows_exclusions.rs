@@ -250,7 +250,7 @@ mod tests {
         use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
         use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow};
         let class: Vec<_> = "STATIC\0".encode_utf16().collect();
-        let title: Vec<_> = "Kikyo2 Exclusion Test\0".encode_utf16().collect();
+        let title: Vec<_> = "popstar Exclusion Test\0".encode_utf16().collect();
         let hwnd = unsafe {
             CreateWindowExW(
                 0,

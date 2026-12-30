@@ -13,16 +13,16 @@ use windows_sys::w;
 
 use crate::profile::{RegisteredLayout, UpdateRequest, tray_layouts};
 
-const CLASS: *const u16 = w!("Kikyo2.Tray");
+const CLASS: *const u16 = w!("popstar.Tray");
 const CALLBACK: u32 = WM_APP + 1;
 const LAYOUT_CHANGED: u32 = WM_APP + 2;
 const KEY_SELECT: u32 = NIN_SELECT | 1;
 const TOGGLE: usize = 1;
 const SETTINGS: usize = 5;
-const OPEN_SETTINGS_MSG: *const u16 = w!("Kikyo2.OpenSettings");
+const OPEN_SETTINGS_MSG: *const u16 = w!("popstar.OpenSettings");
 pub fn activate() -> bool {
     unsafe {
-        let hwnd = FindWindowW(CLASS, w!("Kikyo2"));
+        let hwnd = FindWindowW(CLASS, w!("Popstar"));
         let msg = RegisterWindowMessageW(OPEN_SETTINGS_MSG);
         !hwnd.is_null() && msg != 0 && PostMessageW(hwnd, msg, 0, 0) != 0
     }
@@ -177,7 +177,7 @@ fn create_window() -> io::Result<HWND> {
         let window = CreateWindowExW(
             WS_EX_TOOLWINDOW,
             CLASS,
-            w!("Kikyo2"),
+            w!("Popstar"),
             WS_POPUP,
             0,
             0,
@@ -219,9 +219,9 @@ unsafe fn icon(hwnd: HWND, enabled: bool) -> NOTIFYICONDATAW {
     data.uCallbackMessage = CALLBACK;
     data.hIcon = unsafe { load_tray_icon(enabled) };
     let tip = if enabled {
-        "Kikyo2"
+        "Popstar"
     } else {
-        "Kikyo2 ・ 一時停止中"
+        "Popstar ・ 一時停止中"
     };
     for (slot, unit) in data.szTip.iter_mut().zip(tip.encode_utf16()) {
         *slot = unit;
@@ -283,7 +283,7 @@ unsafe fn show_menu(
             && (!can_reload
                 || AppendMenuW(menu, MF_STRING, RELOAD_LAYOUT, w!("配列を再読み込み")) != 0)
             && AppendMenuW(menu, MF_SEPARATOR, 0, null_mut()) != 0
-            && AppendMenuW(menu, MF_STRING, EXIT, w!("Kikyo2 を終了")) != 0
+            && AppendMenuW(menu, MF_STRING, EXIT, w!("Popstar を終了")) != 0
         {
             SetForegroundWindow(hwnd);
             TrackPopupMenu(
@@ -382,7 +382,7 @@ unsafe extern "system" fn window_proc(
             if let Err(e) = result {
                 let message: Vec<u16> = format!("{e}\0").encode_utf16().collect();
                 unsafe {
-                    MessageBoxW(hwnd, message.as_ptr(), w!("Kikyo2"), MB_ICONERROR);
+                    MessageBoxW(hwnd, message.as_ptr(), w!("Popstar"), MB_ICONERROR);
                 }
             }
         }
@@ -436,8 +436,8 @@ mod tests {
                 .unwrap_or(data.szTip.len());
             String::from_utf16_lossy(&data.szTip[..len])
         };
-        assert_eq!(tip(&enabled), "Kikyo2");
-        assert_eq!(tip(&disabled), "Kikyo2 ・ 一時停止中");
+        assert_eq!(tip(&enabled), "Popstar");
+        assert_eq!(tip(&disabled), "Popstar ・ 一時停止中");
     }
 
     #[test]
