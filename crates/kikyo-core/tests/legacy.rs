@@ -55,6 +55,64 @@ fn windows_us_kana_uses_the_us_physical_output_keys() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+fn bundled_us_layout_keeps_legacy_windows_us_kana_and_pinky_shift_outputs() {
+    use kikyo_core::legacy::{KeyStroke, Modifiers, Position};
+
+    let map = new_us_101();
+    let doc = Document::load(root().join("layout_p/US.kky"), &map).unwrap();
+    let sequence = |key: KeySpec, shift: bool| {
+        Cell::Sequence(vec![KeyStroke {
+            key,
+            mods: Modifiers {
+                shift,
+                ..Modifiers::default()
+            },
+        }])
+    };
+    let base = [
+        (Position(0, 0), sequence(KeySpec::DirectString("｀".into()), false)),
+        (Position(0, 12), sequence(KeySpec::Scancode(0x1b, false), false)),
+        (Position(1, 10), sequence(KeySpec::Scancode(0x1a, false), false)),
+        (Position(1, 11), sequence(KeySpec::Scancode(0x2b, false), false)),
+        (Position(1, 12), sequence(KeySpec::Scancode(0x0d, false), false)),
+    ];
+    let pinky = [
+        (Position(0, 0), sequence(KeySpec::DirectString("～".into()), false)),
+        (Position(0, 12), sequence(KeySpec::VirtualKey(0xDB), true)),
+        (Position(1, 10), sequence(KeySpec::VirtualKey(0xDD), true)),
+        (Position(1, 11), sequence(KeySpec::VirtualKey(0xBD), true)),
+        (Position(1, 12), sequence(KeySpec::VirtualKey(0xBB), true)),
+        (Position(2, 10), sequence(KeySpec::VirtualKey(0xC0), false)),
+    ];
+
+    for (section, expected) in [
+        ("かなシフト無し", base.as_slice()),
+        ("かな小指シフト", pinky.as_slice()),
+    ] {
+        let compiled = doc.compile(section, &map, false).unwrap();
+        assert_eq!(
+            compiled.layout.definitions().count(),
+            expected.len(),
+            "{section}"
+        );
+        for (position, action) in expected {
+            let key = map.key_at(*position).unwrap();
+            let mut actions = compiled
+                .layout
+                .definitions()
+                .filter(|(definition, _)| definition.keys.as_slice() == [key])
+                .map(|(definition, _)| definition.action.clone());
+            let actual = actions
+                .next()
+                .unwrap_or_else(|| panic!("missing {section} {position:?}"));
+            assert!(actions.next().is_none(), "duplicate {section} {position:?}");
+            assert_eq!(actual, *action, "{section} {position:?}");
+        }
+    }
+}
+
 #[test]
 fn jis_kana_corner_brackets_use_shifted_bracket_keys() {
     let source = "[かなシフト無し]\n「,」,［,］\n";
@@ -78,10 +136,21 @@ fn fixture() -> PathBuf {
 }
 
 #[test]
-fn only_minimal_synthetic_layout_fixture_is_bundled() {
+fn only_bundled_us_layout_and_synthetic_fixture_are_present() {
     let map = new_jis_106();
     let bundled = include_str!("../../../scripts/release-assets.txt");
-    assert!(bundled.lines().all(|path| !path.starts_with("layout/")));
+    let bundled_layouts = bundled
+        .lines()
+        .filter(|path| {
+            path.starts_with("layout/")
+                || path.starts_with("layout_p/")
+                || Path::new(path)
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("kky"))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(bundled_layouts, ["layout_p/US.kky"]);
     let mut layouts = std::fs::read_dir(fixture().parent().unwrap())
         .unwrap()
         .map(|entry| entry.unwrap().path())
@@ -112,6 +181,16 @@ fn only_minimal_synthetic_layout_fixture_is_bundled() {
             );
         }
     }
+}
+
+#[test]
+fn bundled_us_layout_parses_and_compiles_with_us101() {
+    let map = new_us_101();
+    let doc = Document::load(root().join("layout_p/US.kky"), &map).unwrap();
+    let base = doc.compile("かなシフト無し", &map, false).unwrap();
+    assert!(!base.layout.definitions().next().is_none());
+    let pinky = doc.compile("かな小指シフト", &map, false).unwrap();
+    assert!(!pinky.layout.definitions().next().is_none());
 }
 
 #[test]

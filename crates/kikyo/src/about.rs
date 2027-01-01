@@ -272,7 +272,7 @@ pub fn info() -> Value {
         "licenseText": MIT_LICENSE_TEXT,
         "repository": REPOSITORY_URL,
         "runtimeNote": runtime_note,
-        "layoutNote": "配列定義は同梱されていません。使用する配列定義ファイルを別途用意し、設定画面で layout= の外部ファイルとして登録してください。",
+        "layoutNote": "既定の配列として layout_p/US.kky が同梱されています。別の配列定義ファイルを使う場合は、設定画面で layout= の外部ファイルとして登録してください。",
         "libraries": libraries,
         "notices": notices,
     })

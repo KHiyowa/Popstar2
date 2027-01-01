@@ -1,3 +1,4 @@
 LICENSE
+layout_p/US.kky
 map/jis106_sample.txt
 map/us101_sample.txt

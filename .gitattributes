@@ -3,3 +3,4 @@ crates/kikyo-core/tests/fixtures/**/*.kky -text
 crates/kikyo-core/tests/fixtures/**/*.yab -text
 crates/kikyo-core/tests/fixtures/**/*.bnz -text
 map/*.txt -text
+layout_p/US.kky -text

@@ -29,17 +29,35 @@ pub(crate) fn create_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 pub fn default_path() -> Result<PathBuf> {
     let appdata = PathBuf::from(std::env::var_os("APPDATA").ok_or("APPDATA unavailable")?);
-    default_path_in(&appdata)
+    let executable = std::env::current_exe().ok();
+    default_path_in(&appdata, executable.as_deref())
 }
 
-fn default_path_in(appdata: &Path) -> Result<PathBuf> {
+fn initial_settings(executable: Option<&Path>) -> Vec<u8> {
+    let Some(layout) = executable
+        .and_then(Path::parent)
+        .map(|dir| dir.join("layout_p").join("US.kky"))
+    else {
+        return Vec::new();
+    };
+    if !layout.is_file() {
+        return Vec::new();
+    }
+    let Some(layout) = layout.to_str() else {
+        return Vec::new();
+    };
+    format!("active-layout=us\n[layout.us]\nlayout={layout}\nkeymap=us101\n").into_bytes()
+}
+
+fn default_path_in(appdata: &Path, executable: Option<&Path>) -> Result<PathBuf> {
     let dir = appdata.join("popstar");
     let path = dir.join("settings.ini");
     if path.try_exists()? {
         return Ok(path);
     }
     fs::create_dir_all(dir)?;
-    match create_new(&path, b"") {
+    let initial = initial_settings(executable);
+    match create_new(&path, &initial) {
         Ok(()) => (),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
         Err(e) => return Err(e.into()),
@@ -49,30 +67,107 @@ fn default_path_in(appdata: &Path) -> Result<PathBuf> {
 
 #[cfg(test)]
 mod default_path_tests {
-    use super::default_path_in;
-    use std::{fs, path::Path};
+    use super::{default_path_in, inspect};
+    use std::{fs, path::Path, path::PathBuf};
 
-    #[test]
-    fn default_path_ignores_legacy_kikyo2_settings() {
-        let root = std::env::temp_dir().join(format!(
-            "popstar-settings-path-{}-{}",
+    fn temp_root(label: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "{label}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_nanos()
-        ));
+        ))
+    }
+
+    fn install_bundled_layout(executable: &Path) -> PathBuf {
+        let layout = executable.parent().unwrap().join("layout_p").join("US.kky");
+        fs::create_dir_all(layout.parent().unwrap()).unwrap();
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../layout_p/US.kky"),
+            &layout,
+        )
+        .unwrap();
+        layout
+    }
+
+    #[test]
+    fn default_path_ignores_legacy_kikyo2_settings() {
+        let root = temp_root("popstar-settings-path");
         let legacy = root.join("Kikyo2").join("settings.ini");
         fs::create_dir_all(legacy.parent().unwrap()).unwrap();
         fs::write(&legacy, "active-layout=legacy\n").unwrap();
 
-        let path = default_path_in(&root).unwrap();
+        let path = default_path_in(&root, None).unwrap();
         assert_eq!(path, root.join("popstar").join("settings.ini"));
         assert_eq!(fs::read_to_string(&path).unwrap(), "");
         assert_eq!(
             fs::read_to_string(&legacy).unwrap(),
             "active-layout=legacy\n"
         );
+        let _ = fs::remove_dir_all(Path::new(&root));
+    }
+
+    #[test]
+    fn first_run_registers_bundled_us_layout_with_us101_in_unicode_paths() {
+        let root = temp_root("popstar 初回 設定");
+        let appdata = root.join("設定 データ");
+        let executable = root
+            .join("配布 先")
+            .join("日本語 アプリ")
+            .join("popstar.exe");
+        let layout = install_bundled_layout(&executable);
+
+        let path = default_path_in(&appdata, Some(&executable)).unwrap();
+        assert_eq!(path, appdata.join("popstar").join("settings.ini"));
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("active-layout=us\n"), "{text}");
+        assert!(
+            text.contains(&format!("layout={}\n", layout.display())),
+            "{text}"
+        );
+        assert!(text.contains("keymap=us101\n"), "{text}");
+
+        let report = inspect(&path, &text).unwrap();
+        assert!(report["definitionError"].is_null(), "{report}");
+        assert_eq!(report["registration"], "us");
+        assert_eq!(report["keymap"], "US101/104");
+        assert_eq!(report["layout"]["path"], layout.display().to_string());
+        assert_eq!(report["layout"]["input"], "kana");
+        let _ = fs::remove_dir_all(Path::new(&root));
+    }
+
+    #[test]
+    fn existing_settings_are_preserved_even_when_empty() {
+        let root = temp_root("popstar-settings-existing");
+        let appdata = root.join("設定 データ");
+        let executable = root.join("アプリ").join("popstar.exe");
+        install_bundled_layout(&executable);
+        let dir = appdata.join("popstar");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.ini");
+        fs::write(&path, "").unwrap();
+
+        assert_eq!(default_path_in(&appdata, Some(&executable)).unwrap(), path);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "");
+
+        fs::write(&path, "custom=keep\n").unwrap();
+        assert_eq!(default_path_in(&appdata, Some(&executable)).unwrap(), path);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "custom=keep\n");
+        let _ = fs::remove_dir_all(Path::new(&root));
+    }
+
+    #[test]
+    fn missing_bundled_layout_leaves_first_run_unregistered_without_error() {
+        let root = temp_root("popstar-settings-missing-layout");
+        let appdata = root.join("設定 データ");
+        let executable = root.join("アプリ").join("popstar.exe");
+
+        let path = default_path_in(&appdata, Some(&executable)).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "");
+        let report = inspect(&path, "").unwrap();
+        assert_eq!(report["unregistered"], true);
         let _ = fs::remove_dir_all(Path::new(&root));
     }
 }
