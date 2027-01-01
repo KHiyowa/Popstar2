@@ -16,7 +16,7 @@ use crate::windows_tray::Tray;
 use kikyo_core::legacy::{KeySpec, KeyStroke, Modifiers, physical_key};
 use kikyo_core::{Context, Input, Key};
 use windows_sys::Win32::Foundation::*;
-use windows_sys::Win32::System::{Console::*, LibraryLoader::*};
+use windows_sys::Win32::System::{Console::*, LibraryLoader::*, Threading::*};
 use windows_sys::Win32::UI::{Input::Ime::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*};
 
 const INJECTED_BY_KIKYO: usize = 0x4B49_4B32;
@@ -28,6 +28,8 @@ const HOTKEY_BASE: i32 = 1;
 const IMC_GETOPENSTATUS: usize = 5;
 const IMC_SETOPENSTATUS: usize = 6;
 const IMC_GETCONVERSIONMODE: usize = 1;
+const IME_MESSAGE_TIMEOUT_MS: u32 = 25;
+const MAX_IME_PROBE_RETRIES: u8 = 3;
 const JAPANESE: u16 = 0x0411;
 // Allow the IME to establish the first composition before modifying it.
 const INITIAL_KANA_MARK_DELAY: Duration = Duration::from_millis(100);
@@ -106,6 +108,37 @@ struct ForegroundSample {
 
 type ForegroundState = Arc<RwLock<ForegroundSample>>;
 
+struct MonitorWake(HANDLE);
+
+// SAFETY: A Win32 event handle can be signaled and waited on across threads.
+unsafe impl Send for MonitorWake {}
+unsafe impl Sync for MonitorWake {}
+
+impl MonitorWake {
+    fn new() -> Option<Self> {
+        let handle = unsafe { CreateEventW(ptr::null(), 0, 0, ptr::null()) };
+        (!handle.is_null()).then_some(Self(handle))
+    }
+
+    fn wake(&self) {
+        unsafe {
+            SetEvent(self.0);
+        }
+    }
+
+    fn wait(&self, timeout_ms: u32) -> bool {
+        unsafe { WaitForSingleObject(self.0, timeout_ms) == WAIT_OBJECT_0 }
+    }
+}
+
+impl Drop for MonitorWake {
+    fn drop(&mut self) {
+        unsafe {
+            CloseHandle(self.0);
+        }
+    }
+}
+
 fn ime_message(window: HWND, command: usize, argument: isize) -> Option<usize> {
     if window.is_null() {
         return None;
@@ -118,25 +151,33 @@ fn ime_message(window: HWND, command: usize, argument: isize) -> Option<usize> {
             command,
             argument,
             SMTO_ABORTIFHUNG | SMTO_BLOCK,
-            8,
+            IME_MESSAGE_TIMEOUT_MS,
             &mut result,
         )
     };
     (sent != 0).then_some(result)
 }
 
-fn probe_ime(focus: Focus, method: LiveIme) -> Mode {
-    if focus.hkl as u16 != JAPANESE {
-        return Mode::Off;
+fn finalize_ime_fallback(fallback: Option<Mode>, unanswered: bool) -> Option<Mode> {
+    match fallback {
+        Some(Mode::Off) if unanswered => None,
+        other => other,
     }
-    let mut fallback = Mode::Off;
-    let unknown = Mode::Japanese { roman_flag: None };
+}
+
+fn probe_ime(focus: Focus, method: LiveIme) -> Option<Mode> {
+    if focus.hkl as u16 != JAPANESE {
+        return Some(Mode::Off);
+    }
+    let mut fallback = None;
+    let mut unanswered = false;
+    let open_without_conversion = Some(Mode::Japanese { roman_flag: None });
     let mut last_window = ptr::null_mut();
     let targets = match method {
         LiveIme::Auto => [focus.control, focus.foreground],
         LiveIme::Focused => [focus.control, 0],
         LiveIme::Imm => [focus.foreground, 0],
-        LiveIme::Always => return Mode::Off,
+        LiveIme::Always => return Some(Mode::Off),
     };
     for handle in targets {
         let hwnd = handle as HWND;
@@ -152,10 +193,12 @@ fn probe_ime(focus: Focus, method: LiveIme) -> Mode {
                     open && ImmGetConversionStatus(context, &mut conversion, ptr::null_mut()) != 0;
                 ImmReleaseContext(hwnd, context);
                 if known {
-                    return mode_from_conversion(conversion);
+                    return Some(mode_from_conversion(conversion));
                 }
                 if open {
-                    fallback = unknown;
+                    fallback = open_without_conversion;
+                } else {
+                    fallback.get_or_insert(Mode::Off);
                 }
             }
         }
@@ -164,14 +207,43 @@ fn probe_ime(focus: Focus, method: LiveIme) -> Mode {
             continue;
         }
         last_window = window;
-        if ime_message(window, IMC_GETOPENSTATUS, 0).is_some_and(|open| open != 0) {
-            if let Some(conversion) = ime_message(window, IMC_GETCONVERSIONMODE, 0) {
-                return mode_from_conversion(conversion as u32);
+        if let Some(open) = ime_message(window, IMC_GETOPENSTATUS, 0) {
+            if open == 0 {
+                fallback.get_or_insert(Mode::Off);
+            } else {
+                if let Some(conversion) = ime_message(window, IMC_GETCONVERSIONMODE, 0) {
+                    return Some(mode_from_conversion(conversion as u32));
+                }
+                fallback = open_without_conversion;
             }
-            fallback = unknown;
+        } else {
+            unanswered = true;
         }
     }
-    fallback
+    finalize_ime_fallback(fallback, unanswered)
+}
+
+fn resolve_ime_probe(
+    probed: Option<Mode>,
+    previous: ForegroundSample,
+    focus: Focus,
+    method: LiveIme,
+    retries: u8,
+) -> Option<Mode> {
+    match probed {
+        Some(mode) => Some(mode),
+        None if retries < MAX_IME_PROBE_RETRIES
+            && previous.focus == focus
+            && previous.method == method
+            && previous.allowed
+            && previous.mode != Mode::Off =>
+        {
+            // Keep the last confirmed mode across brief IME timeouts on the monitor
+            // thread. Explicit Off, exclusion or a different target never uses it.
+            None
+        }
+        None => Some(Mode::Off),
+    }
 }
 
 fn mode_from_conversion(conversion: u32) -> Mode {
@@ -288,6 +360,7 @@ struct Runtime {
     focus: Focus,
     mode: Mode,
     foreground: ForegroundState,
+    monitor_wake: Option<Arc<MonitorWake>>,
     sample: ForegroundSample,
     settings: Settings,
     pressed: BTreeSet<Key>,
@@ -325,6 +398,7 @@ impl Runtime {
             focus: Focus::default(),
             mode: Mode::Off,
             foreground,
+            monitor_wake: None,
             sample: ForegroundSample::default(),
             settings,
             pressed: BTreeSet::new(),
@@ -343,12 +417,21 @@ impl Runtime {
         self.start.elapsed().as_micros() as u64
     }
 
+    fn wake_monitor(&self) {
+        if let Some(wake) = &self.monitor_wake {
+            wake.wake();
+        }
+    }
+
     fn update_context(&mut self, shortcut: bool) {
         let focus = Focus::current();
         if let Ok(sample) = self.foreground.try_read() {
             self.sample = *sample;
         }
         let sample = self.sample;
+        if sample.focus != focus || sample.method != self.settings.ime {
+            self.wake_monitor();
+        }
         self.apply_context(focus, sample, shortcut);
     }
 
@@ -369,15 +452,21 @@ impl Runtime {
             // Some IMEs report native input without the ROMAN bit even in romaji mode.
             // The selected definition determines the output style.
             && (self.settings.ime == LiveIme::Always || mode != Mode::Off);
-        if self.focus != focus || self.mode != mode || enabled != self.context.enabled {
-            if self.focus != focus || (self.mode == Mode::Off && mode != Mode::Off) {
+        // The selected definition determines how Japanese input is sent. A
+        // change in the reported ROMAN bit alone must not discard pending input.
+        let previous_mode = mem::replace(&mut self.mode, mode);
+        let ime_activated = previous_mode == Mode::Off && mode != Mode::Off;
+        let ime_deactivated = previous_mode != Mode::Off && mode == Mode::Off;
+        if self.focus != focus
+            || ime_activated
+            || ime_deactivated
+            || enabled != self.context.enabled
+        {
+            if self.focus != focus || ime_activated {
                 self.first_output_in_ime_context = true;
             }
-            let restore_shift = self.focus == focus
-                && self.mode == Mode::Off
-                && mode != Mode::Off
-                && !self.context.enabled
-                && enabled;
+            let restore_shift =
+                self.focus == focus && ime_activated && !self.context.enabled && enabled;
             let cause = if self.focus != focus {
                 "focus_changed"
             } else if !self.has_layout {
@@ -397,7 +486,6 @@ impl Runtime {
             self.out.clear();
             self.typing.cancel_layers();
             self.focus = focus;
-            self.mode = mode;
             self.context = Context {
                 generation: self.context.generation.wrapping_add(1),
                 enabled,
@@ -523,6 +611,9 @@ impl Runtime {
             Input::Down(key)
         };
         let captured = self.route_key(vk, scan, extended, up, shortcut, candidate);
+        if !captured && is_ime_toggle_key(vk, scan, shortcut) {
+            self.wake_monitor();
+        }
         self.typing.hook(self.now(), self.context, input, captured);
         captured
     }
@@ -673,6 +764,23 @@ impl Runtime {
                 && unsafe { GetAsyncKeyState(i32::from(vk)) < 0 }
         })
     }
+}
+
+fn is_ime_toggle_key(vk: u16, scan: u16, shortcut: bool) -> bool {
+    matches!(
+        vk,
+        VK_KANA
+            | VK_IME_ON
+            | VK_JUNJA
+            | VK_FINAL
+            | VK_KANJI
+            | VK_IME_OFF
+            | VK_CONVERT
+            | VK_NONCONVERT
+            | VK_OEM_AUTO
+            | VK_OEM_ENLW
+            | VK_OEM_BACKTAB
+    ) || (shortcut && scan == 0x29)
 }
 
 fn shifted_letter_matches(vk: u16, hkl: usize) -> bool {
@@ -959,13 +1067,18 @@ fn starts_with_voiced_kana(strokes: &[KeyStroke]) -> bool {
     if base.mods != Modifiers::default() || mark.mods != Modifiers::default() {
         return false;
     }
-    let KeySpec::Char(base) = base.key else {
-        return false;
+    let base = match base.key {
+        KeySpec::Char(base) => base,
+        KeySpec::Scancode(0x0d, false) => '^', // US kana へ
+        KeySpec::Scancode(0x28, false) => ':', // US kana け
+        _ => return false,
     };
     // Kana definitions encode voiced kana as a base key followed by a mark.
     match mark.key {
-        KeySpec::Char('@') => "tgh:bxdrpcqazwsfv2^-4".contains(base),
-        KeySpec::Char('[') => "fv2^-".contains(base),
+        KeySpec::Char('@') | KeySpec::Scancode(0x1a, false) => {
+            "tgh:bxdrpcqazwsfv2^-4".contains(base)
+        }
+        KeySpec::Char('[') | KeySpec::Scancode(0x1b, false) => "fv2^-".contains(base),
         _ => false,
     }
 }
@@ -1026,6 +1139,13 @@ fn send_output(
                                 let sent =
                                     ime_message(target.ime_window(), IMC_SETOPENSTATUS, open)
                                         .is_some();
+                                if sent {
+                                    STATE.with(|slot| {
+                                        if let Some(state) = slot.borrow().as_ref() {
+                                            state.wake_monitor();
+                                        }
+                                    });
+                                }
                                 record_delivery("ime_control_message", 1, usize::from(sent));
                             } else {
                                 record_delivery("focus_changed_before_ime_control", 1, 0);
@@ -1099,9 +1219,11 @@ fn run_config(config: Settings, path: Option<PathBuf>) -> Result<(), Box<dyn std
     let monitor_needed = path.is_some() || method != LiveIme::Always || has_exclusions;
     let mut exclusions = Exclusions::new(config.exclusions.clone());
     let foreground = ForegroundState::default();
+    let monitor_wake = MonitorWake::new().map(Arc::new);
     let enabled = config.enabled;
     let shortcuts = config.shortcuts.clone();
     let mut runtime = Runtime::new(config, foreground.clone(), planes);
+    runtime.monitor_wake = monitor_wake.clone();
     if let Some(path) = &path {
         runtime.typing.start_statistics(path);
     }
@@ -1154,13 +1276,24 @@ fn run_config(config: Settings, path: Option<PathBuf>) -> Result<(), Box<dyn std
         let monitor = monitor_needed.then(|| {
             let stopping = stopping.clone();
             let ime_method = ime_method.clone();
+            let wake = monitor_wake.clone();
             let main_thread = MAIN_THREAD.load(Relaxed);
             thread::spawn(move || {
                 let mut last_published = ForegroundSample::default();
                 let mut idle_polls: u32 = 0;
+                let mut retries: u8 = 0;
+                let wait_ms = |ms: u32| -> bool {
+                    if let Some(wake) = &wake {
+                        wake.wait(ms)
+                    } else {
+                        thread::sleep(Duration::from_millis(u64::from(ms)));
+                        false
+                    }
+                };
                 while !stopping.load(Relaxed) {
                     let method = monitor_method(&ime_method);
                     if method == LiveIme::Always && !has_exclusions {
+                        retries = 0;
                         let default_sample = ForegroundSample::default();
                         if last_published != default_sample
                             && let Ok(mut sample) = foreground.write()
@@ -1168,16 +1301,24 @@ fn run_config(config: Settings, path: Option<PathBuf>) -> Result<(), Box<dyn std
                             *sample = default_sample;
                             last_published = default_sample;
                         }
-                        thread::sleep(Duration::from_millis(40));
+                        wait_ms(40);
                         continue;
                     }
                     let focus = Focus::current();
                     let allowed = exclusions.allows(focus.foreground as HWND);
-                    let mode = if allowed {
+                    let probed = if allowed {
                         probe_ime(focus, method)
                     } else {
-                        Mode::Off
+                        Some(Mode::Off)
                     };
+                    let Some(mode) =
+                        resolve_ime_probe(probed, last_published, focus, method, retries)
+                    else {
+                        retries = retries.saturating_add(1);
+                        thread::sleep(Duration::from_millis(12));
+                        continue;
+                    };
+                    retries = 0;
                     let next = ForegroundSample {
                         focus,
                         mode,
@@ -1201,7 +1342,9 @@ fn run_config(config: Settings, path: Option<PathBuf>) -> Result<(), Box<dyn std
                     } else {
                         48
                     };
-                    thread::sleep(Duration::from_millis(sleep_ms));
+                    if wait_ms(sleep_ms) {
+                        idle_polls = 0;
+                    }
                 }
             })
         });
@@ -1244,6 +1387,9 @@ fn run_config(config: Settings, path: Option<PathBuf>) -> Result<(), Box<dyn std
         );
         drop(registered);
         stopping.store(true, Relaxed);
+        if let Some(wake) = &monitor_wake {
+            wake.wake();
+        }
         UnhookWindowsHookEx(hook);
         if !mouse.is_null() {
             UnhookWindowsHookEx(mouse);
@@ -1491,6 +1637,7 @@ fn event_loop(
                     }
                     state.settings.ime = update.options.ime;
                     ime_method.store(update.options.ime as u32, Relaxed);
+                    state.wake_monitor();
                     state.settings.help_enabled = update.options.help_enabled;
                     state.help.position = update.options.help_position;
                     state.help.result_duration = update.options.help_duration;
@@ -1660,6 +1807,127 @@ mod tests {
     }
 
     #[test]
+    fn shingeta_keeps_converting_during_brief_unanswered_ime_probes() {
+        let focus = Focus {
+            foreground: 1,
+            control: 2,
+            hkl: JAPANESE.into(),
+        };
+        let previous = ForegroundSample {
+            focus,
+            mode: mode_from_conversion(IME_CMODE_NATIVE),
+            allowed: true,
+            method: LiveIme::Auto,
+        };
+        let mut state = shingeta_fixed_runtime();
+        state.apply_context(focus, previous, false);
+        for retry in 0..MAX_IME_PROBE_RETRIES {
+            assert_eq!(
+                resolve_ime_probe(None, previous, focus, previous.method, retry),
+                None,
+                "retry {retry}"
+            );
+        }
+        // No replacement sample is published while the monitor retries.
+        assert!(state.route_key(b'K'.into(), 0x25, false, false, false, false));
+        assert!(state.route_key(b'K'.into(), 0x25, false, true, false, false));
+        assert!(matches!(&state.out[..], [Output::Sequence(strokes)]
+            if matches!(&strokes[..], [stroke] if stroke.key == KeySpec::Char('i'))));
+
+        // Auto mode with one target reporting Off and another timing out stays retryable.
+        assert_eq!(finalize_ime_fallback(Some(Mode::Off), true), None);
+        assert_eq!(
+            finalize_ime_fallback(Some(Mode::Off), false),
+            Some(Mode::Off)
+        );
+        assert_eq!(
+            finalize_ime_fallback(Some(Mode::Japanese { roman_flag: None }), true),
+            Some(Mode::Japanese { roman_flag: None })
+        );
+
+        let wake = MonitorWake::new().unwrap();
+        assert!(!wake.wait(0));
+        wake.wake();
+        assert!(wake.wait(50));
+        assert!(!wake.wait(0));
+
+        for (probed, target, method, retries) in [
+            (None, focus, previous.method, MAX_IME_PROBE_RETRIES),
+            (Some(Mode::Off), focus, previous.method, 0),
+            (
+                None,
+                Focus {
+                    control: 3,
+                    ..focus
+                },
+                previous.method,
+                0,
+            ),
+            (None, focus, LiveIme::Focused, 0),
+        ] {
+            let mode = resolve_ime_probe(probed, previous, target, method, retries).unwrap();
+            assert_eq!(mode, Mode::Off);
+        }
+        state.apply_context(
+            focus,
+            ForegroundSample {
+                mode: Mode::Off,
+                ..previous
+            },
+            false,
+        );
+        assert!(!state.route_key(b'K'.into(), 0x25, false, false, false, false));
+        assert!(!state.route_key(b'K'.into(), 0x25, false, true, false, false));
+    }
+
+    #[test]
+    fn shingeta_preserves_output_when_ime_roman_flag_changes() {
+        let mut state = shingeta_fixed_runtime();
+        let focus = Focus {
+            control: 2,
+            hkl: JAPANESE.into(),
+            ..Focus::default()
+        };
+        let mut sample = ForegroundSample {
+            focus,
+            mode: mode_from_conversion(IME_CMODE_NATIVE | IME_CMODE_ROMAN),
+            allowed: true,
+            method: LiveIme::Auto,
+        };
+        state.apply_context(focus, sample, false);
+        let generation = state.context.generation;
+        let j = physical_key(0x24, false);
+        let step = |state: &mut Runtime, at, input| {
+            state.typing.step(
+                at,
+                state.context,
+                input,
+                state.ime_keys_enabled,
+                |strokes| {
+                    state.out.push(Output::Sequence(strokes.to_vec()));
+                },
+            )
+        };
+        assert!(step(&mut state, 1_000, Input::Down(j)));
+        assert!(step(&mut state, 10_000, Input::Up(j)));
+        assert!(step(&mut state, 20_000, Input::Down(j)));
+        assert_eq!(state.out.len(), 1);
+        for roman_flag in [None, Some(false), Some(true)] {
+            sample.mode = Mode::Japanese { roman_flag };
+            state.apply_context(focus, sample, false);
+            assert_eq!(state.context.generation, generation);
+            assert_eq!(state.mode, sample.mode);
+            assert_eq!(state.out.len(), 1);
+        }
+        assert!(step(&mut state, 30_000, Input::Up(j)));
+        assert_eq!(state.out.len(), 2);
+        sample.mode = Mode::Off;
+        state.apply_context(focus, sample, false);
+        assert!(state.out.is_empty());
+        assert!(!state.context.enabled);
+    }
+
+    #[test]
     fn shingetsu_pointer_change_discards_queued_replacement_and_target() {
         let mut state = test_runtime(Settings::parse("profile=shingetsu\nime=always").unwrap());
         state.context.enabled = true;
@@ -1675,6 +1943,39 @@ mod tests {
         assert!(state.step(Input::Up(l)));
         assert!(state.step(Input::Down(l)));
         assert!(state.out.is_empty());
+    }
+
+    #[test]
+    fn windows_us_kana_output_queues_us_scancodes() {
+        use kikyo_core::legacy::{Cell, Document, new_us_101};
+
+        let doc = Document::from_bytes("[かなシフト無し]\nろ,ー,ぺ,｀\n".as_bytes(), &new_us_101())
+            .unwrap();
+        let cells = &doc.section("かなシフト無し").unwrap().planes[0].cells;
+        let mut output: Vec<_> = cells
+            .iter()
+            .map(|cell| {
+                let Cell::Sequence(strokes) = &cell.value else {
+                    panic!("expected a kana key sequence");
+                };
+                Output::Sequence(strokes.clone())
+            })
+            .collect();
+        assert!(take_initial_kana_base(&mut output[2..]).is_some());
+        let mut batch = Vec::new();
+        send_output(Focus::default(), &mut output, &mut batch, false, |batch| {
+            let scans: Vec<_> = batch
+                .iter()
+                .map(|input| unsafe { input.Anonymous.ki })
+                .filter(|key| {
+                    key.dwFlags & KEYEVENTF_SCANCODE != 0 && key.dwFlags & KEYEVENTF_KEYUP == 0
+                })
+                .map(|key| key.wScan)
+                .collect();
+            assert_eq!(scans, [0x29, 0x0c, 0x1b, 0x29, 0x43]);
+            Ok(())
+        })
+        .unwrap();
     }
 
     #[test]

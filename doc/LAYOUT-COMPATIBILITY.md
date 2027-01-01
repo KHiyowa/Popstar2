@@ -22,3 +22,7 @@ Kikyo2 で追加する `.kky` の配列別設定は、従来の表と共存す�
 ## 常駐で使う物理キーマップ
 
 INI のグローバル設定に `keymap=jis106`、`keymap=us101`、`keymap=ax`、またはカスタムマップのパスを指定する。既定は JIS106。個別の `[layout.<id>]` に記述するとその登録が優先される。相対パスの起点は設定 INI のフォルダー。同梱の `map` に JIS / US の例がある。両 OS とも正規化した物理位置に適用する。外部マップの読み込みや検証が失敗したときは常駐中の配列・マップで入力を続ける。
+
+Windows のかな出力では、US101・AX および同じ記号位置を持つカスタムマップで、Windows 標準 IME の英語キーボード用かな入力に合わせる。「ろ」「ー」「へ」「け」「む」、濁点・半濁点、かぎ括弧を対応する物理キーで送る。Windows 側の日本語キーボード設定と、桔梗の実効キーマップをそろえて使う。[Windows の英語キーボード用かな配置](https://github.com/hiroyuki-komatsu/keyboard_layouts/blob/main/data/kana_us_win_highlight.json)
+
+macOS では、US101・AX および同じ記号位置を持つカスタムマップのとき、文字・記号出力（`KeySpec::Char`）を Apple ANSI (US) キーボードの仮想キーコードと Shift に合わせ、`` ` `` キー（Set 1 `0x29` / Apple `0x32`）の入出力と TIS による `日`/`英` 入力ソース切替を行う。macOS 側のキーボード設定と、桔梗の実効キーマップをそろえて使う。

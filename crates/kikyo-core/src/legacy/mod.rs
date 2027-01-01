@@ -137,6 +137,11 @@ impl KeyboardMap {
         self.names.get(name).copied()
     }
 
+    pub fn has_us_symbol_positions(&self) -> bool {
+        self.key_named("=") == Some(physical_key(0x0d, false))
+            && self.key_named("[") == Some(physical_key(0x1a, false))
+    }
+
     pub fn key_names(&self) -> impl Iterator<Item = &str> {
         self.names.keys().map(String::as_str)
     }

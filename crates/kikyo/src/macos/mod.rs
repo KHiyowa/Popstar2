@@ -310,6 +310,7 @@ enum Output {
 
 struct Runtime {
     has_layout: bool,
+    us_keyboard: bool,
     start: Instant,
     settings: Settings,
     typing: Typing,
@@ -344,6 +345,7 @@ impl Runtime {
         Self {
             help,
             has_layout: planes.active,
+            us_keyboard: planes.us_keyboard,
             virtual_thumbs: planes.virtual_thumbs.clone(),
             captured_modifiers: 0,
             start: Instant::now(),
@@ -482,6 +484,7 @@ impl Runtime {
         );
         self.out.clear();
         self.has_layout = planes.active;
+        self.us_keyboard = planes.us_keyboard;
         self.context.generation = self.context.generation.wrapping_add(1);
         self.virtual_thumbs.clone_from(&planes.virtual_thumbs);
         self.typing.replace(planes);
@@ -515,7 +518,9 @@ impl Runtime {
                 return false;
             }
             if flags & side != 0
-                && self.focus.is_some_and(|(pid, _)| pid == target)
+                && self
+                    .focus
+                    .is_some_and(|(pid, _)| target == 0 || pid == target)
                 && keys::normalized(code).is_some_and(|key| {
                     self.typing.is_ime_key(key)
                         || (self.context.enabled && self.virtual_thumbs.contains(&key))
@@ -616,7 +621,7 @@ impl Runtime {
 
     fn keyboard(&mut self, code: u16, flags: u64, up: bool, repeat: bool, target: i32) -> bool {
         self.shortcut = flags & SHORTCUT != 0;
-        let wrong_target = self.focus.is_some_and(|(pid, _)| target != pid);
+        let wrong_target = target > 0 && self.focus.is_some_and(|(pid, _)| target != pid);
         if self.context.enabled && (self.shortcut || wrong_target) {
             self.invalidate(
                 false,
@@ -657,7 +662,9 @@ impl Runtime {
         let ime_keys_enabled = self.has_layout
             && self.settings.enabled
             && !self.shortcut
-            && self.focus.is_some_and(|(pid, _)| pid == target);
+            && self
+                .focus
+                .is_some_and(|(pid, _)| target == 0 || pid == target);
         if self.step(input, ime_keys_enabled) {
             return true;
         }
@@ -777,12 +784,17 @@ fn post_key(pid: i32, code: u16, flags: u64, utf16: &[u16]) -> usize {
     2
 }
 
-fn post_output(pid: i32, output: Vec<Output>, ordered: bool) -> (usize, usize) {
-    let mut requested = 0;
-    let mut posted = 0;
+fn post_output(
+    pid: i32,
+    output: Vec<Output>,
+    ordered: bool,
+    us_keyboard: bool,
+) -> (usize, usize, bool) {
+    let mut counts = (0, 0);
+    let mut ime_switched = false;
     const UNMAPPED: u16 = u16::MAX;
-    let mut post = |code, flags, text: &[u16]| {
-        requested += 2;
+    let post = |code, flags, text: &[u16], (requested, posted): &mut (usize, usize)| {
+        *requested += 2;
         let count = if code == UNMAPPED
             || ordered && foreground(false).is_none_or(|(current, _)| current != pid)
         {
@@ -790,13 +802,13 @@ fn post_output(pid: i32, output: Vec<Output>, ordered: bool) -> (usize, usize) {
         } else {
             post_key(pid, code, flags, text)
         };
-        posted += count;
+        *posted += count;
         !ordered || count == 2
     };
     'output: for item in output {
         match item {
             Output::Tap(code, flags) => {
-                if !post(code, flags, &[]) {
+                if !post(code, flags, &[], &mut counts) {
                     break;
                 }
             }
@@ -805,11 +817,12 @@ fn post_output(pid: i32, output: Vec<Output>, ordered: bool) -> (usize, usize) {
                     let flags = modifiers(stroke.mods);
                     let code = match stroke.key {
                         KeySpec::Char(c) => {
-                            let sent = if let Some((code, shift)) = keys::from_char(c) {
-                                post(code, flags | (u64::from(shift) * SHIFT), &[])
-                            } else {
-                                post(0, flags, c.encode_utf16(&mut [0; 2]))
-                            };
+                            let sent =
+                                if let Some((code, shift)) = keys::from_char_for(c, us_keyboard) {
+                                    post(code, flags | (u64::from(shift) * SHIFT), &[], &mut counts)
+                                } else {
+                                    post(0, flags, c.encode_utf16(&mut [0; 2]), &mut counts)
+                                };
                             if !sent {
                                 break 'output;
                             }
@@ -817,7 +830,7 @@ fn post_output(pid: i32, output: Vec<Output>, ordered: bool) -> (usize, usize) {
                         }
                         KeySpec::DirectString(text) => {
                             for c in text.chars() {
-                                if !post(0, flags, c.encode_utf16(&mut [0; 2])) {
+                                if !post(0, flags, c.encode_utf16(&mut [0; 2]), &mut counts) {
                                     break 'output;
                                 }
                             }
@@ -825,17 +838,34 @@ fn post_output(pid: i32, output: Vec<Output>, ordered: bool) -> (usize, usize) {
                         }
                         KeySpec::Scancode(scan, extended) => keys::native(scan, extended),
                         KeySpec::VirtualKey(vk) => keys::from_vk(vk),
-                        KeySpec::ImeOn => Some(0x68),  // JIS Kana
-                        KeySpec::ImeOff => Some(0x66), // JIS Eisu
+                        KeySpec::ImeOn | KeySpec::ImeOff if us_keyboard => {
+                            counts.0 += 1;
+                            if foreground(false).is_none_or(|(current, _)| current != pid)
+                                || !select_ime_source(stroke.key == KeySpec::ImeOn)
+                            {
+                                break 'output;
+                            }
+                            counts.1 += 1;
+                            ime_switched = true;
+                            continue;
+                        }
+                        KeySpec::ImeOn => {
+                            ime_switched = true;
+                            Some(0x68) // JIS Kana
+                        }
+                        KeySpec::ImeOff => {
+                            ime_switched = true;
+                            Some(0x66) // JIS Eisu
+                        }
                     };
-                    if !post(code.unwrap_or(UNMAPPED), flags, &[]) {
+                    if !post(code.unwrap_or(UNMAPPED), flags, &[], &mut counts) {
                         break 'output;
                     }
                 }
             }
         }
     }
-    (requested, posted)
+    (counts.0, counts.1, ime_switched)
 }
 
 fn current_target(
@@ -933,8 +963,8 @@ pub(crate) fn parse_selection(text: &str) -> Result<Selection, Box<dyn std::erro
     Ok(parse_live(text)?.0)
 }
 
-pub(crate) mod startup;
 mod permission_guide;
+pub(crate) mod startup;
 mod tray;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PermissionPane {
@@ -1223,7 +1253,17 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             if checked == target {
                 let trace = state.typing.delivery_ticket();
                 let ordered = state.typing.has_sequential_shifts();
-                let (requested, posted) = post_output(pid, std::mem::take(&mut state.out), ordered);
+                let (requested, posted, ime_switched) = post_output(
+                    pid,
+                    std::mem::take(&mut state.out),
+                    ordered,
+                    state.us_keyboard,
+                );
+                if ime_switched {
+                    source_id = input_source();
+                    next_probe = Instant::now();
+                    state.observe_target(checked, source_id.clone(), Instant::now());
+                }
                 if ordered && requested != posted {
                     state.invalidate(false, "ordered_output_incomplete");
                 }
@@ -1282,6 +1322,42 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ime_remap_uses_the_active_registration_keyboard_map() {
+        let load = |map| {
+            Settings::parse(&format!("profile=shingeta\nkeymap={map}"))
+                .unwrap()
+                .selection
+                .read(None)
+                .unwrap()
+                .compile()
+                .unwrap()
+        };
+        let mut state = Runtime::new(Settings::parse("").unwrap(), load("jis106"));
+        assert!(!state.us_keyboard);
+        state.replace(load("us101"));
+        assert!(state.us_keyboard);
+        state.replace(load("jis106"));
+        assert!(!state.us_keyboard);
+    }
+
+    #[test]
+    fn zero_target_pid_does_not_invalidate_active_focus() {
+        let settings = Settings::parse("ime=always\nprofile=shingeta").unwrap();
+        let planes = settings.selection.read(None).unwrap().compile().unwrap();
+        let mut state = Runtime::new(settings, planes);
+        state.observe_target(Target::Confirmed((42, 1)), None, Instant::now());
+        let generation = state.context.generation;
+        let k = keys::from_char('k').unwrap().0;
+        assert!(state.keyboard(k, 0, false, false, 0));
+        assert!(state.keyboard(k, 0, true, false, 0));
+        assert_eq!(state.context.generation, generation);
+        assert_eq!(output_chars(&state.out), "i");
+        state.out.clear();
+        assert!(!state.keyboard(k, 0, false, false, 99));
+        assert!(!state.context.enabled);
+    }
 
     #[test]
     fn layout_help_capture_keeps_search_keys_out_of_normal_typing() {

@@ -20,6 +20,9 @@ const DEFAULT_TIMING: Timing = Timing::Lead {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Planes {
     pub active: bool,
+    #[cfg(target_os = "macos")]
+    #[serde(skip)]
+    pub us_keyboard: bool,
     #[serde(skip)]
     pub help: crate::layout_help::Index,
     #[serde(with = "plane_name")]
@@ -909,6 +912,8 @@ impl Snapshot {
         }
         Ok(Planes {
             active: true,
+            #[cfg(target_os = "macos")]
+            us_keyboard: map.has_us_symbol_positions(),
             help: if build_help {
                 crate::layout_help::Index::new(
                     map,
@@ -1128,6 +1133,8 @@ impl Planes {
     fn inactive() -> Self {
         Self {
             active: false,
+            #[cfg(target_os = "macos")]
+            us_keyboard: false,
             help: Default::default(),
             name: "".into(),
             base: Layout::new(Vec::new()).expect("empty layout"),

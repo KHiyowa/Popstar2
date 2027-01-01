@@ -15,6 +15,61 @@ const FIXED: Timing = Timing::Fixed {
     min_overlap: 5_000,
 };
 
+#[cfg(windows)]
+#[test]
+fn windows_us_kana_uses_the_us_physical_output_keys() {
+    use kikyo_core::legacy::new_ax;
+
+    let source = "[かなシフト無し]\nろ,ー,へ,け,む,゛,゜,「,」,が,ぱ\n";
+    let expected = [
+        (0x29, false),
+        (0x0c, true),
+        (0x0d, false),
+        (0x28, false),
+        (0x2b, false),
+        (0x1a, false),
+        (0x1b, false),
+        (0x1a, true),
+        (0x1b, true),
+        (0x1a, false),
+        (0x1b, false),
+    ];
+    let sample = KeyboardMap::from_bytes(include_bytes!("../../../map/us101_sample.txt")).unwrap();
+    for map in [new_us_101(), new_ax(), sample] {
+        let doc = Document::from_bytes(source.as_bytes(), &map).unwrap();
+        let cells = &doc.section("かなシフト無し").unwrap().planes[0].cells;
+        assert_eq!(cells.len(), expected.len());
+        for (cell, (scan, shift)) in cells.iter().zip(expected) {
+            let Cell::Sequence(strokes) = &cell.value else {
+                panic!("expected kana key sequence at {:?}", cell.position);
+            };
+            let stroke = strokes.last().unwrap();
+            assert_eq!(
+                stroke.key,
+                KeySpec::Scancode(scan, false),
+                "{:?}",
+                cell.position
+            );
+            assert_eq!(stroke.mods.shift, shift, "{:?}", cell.position);
+        }
+    }
+}
+
+#[test]
+fn jis_kana_corner_brackets_use_shifted_bracket_keys() {
+    let source = "[かなシフト無し]\n「,」,［,］\n";
+    let doc = Document::from_bytes(source.as_bytes(), &new_jis_106()).unwrap();
+    let cells = &doc.section("かなシフト無し").unwrap().planes[0].cells;
+    for (cell, expected) in cells.iter().zip(['[', ']', '[', ']']) {
+        let Cell::Sequence(strokes) = &cell.value else {
+            panic!("expected kana key sequence at {:?}", cell.position);
+        };
+        assert_eq!(strokes.len(), 1);
+        assert_eq!(strokes[0].key, KeySpec::Char(expected));
+        assert!(strokes[0].mods.shift);
+    }
+}
+
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }

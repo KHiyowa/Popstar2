@@ -132,7 +132,13 @@ unsafe extern "C" {
 #[link(name = "Carbon", kind = "framework")]
 unsafe extern "C" {
     static kTISPropertyInputSourceID: Ref;
+    static kTISPropertyInputSourceIsSelectCapable: Ref;
+    static kTISPropertyInputSourceIsASCIICapable: Ref;
+    fn TISCreateInputSourceList(properties: Ref, include_all_installed: bool) -> Ref;
     fn TISCopyCurrentKeyboardInputSource() -> Ref;
+    fn TISCopyCurrentASCIICapableKeyboardInputSource() -> Ref;
+    fn TISCopyInputSourceForLanguage(language: Ref) -> Ref;
+    fn TISSelectInputSource(input_source: Ref) -> i32;
     fn TISGetInputSourceProperty(input_source: Ref, property: Ref) -> Ref;
 }
 
@@ -162,6 +168,59 @@ pub(super) fn input_source() -> Option<String> {
             source.as_ptr(),
             kTISPropertyInputSourceID,
         ))
+    }
+}
+
+unsafe fn is_japanese_input_source(source: Ref) -> bool {
+    unsafe {
+        string(TISGetInputSourceProperty(source, kTISPropertyInputSourceID))
+            .is_some_and(|id| super::japanese_source(&id))
+    }
+}
+
+pub(super) fn select_ime_source(open: bool) -> bool {
+    // Text Input Source Services is called on the main run loop.
+    unsafe {
+        let preferred = if open {
+            cf_string(c"ja")
+                .and_then(|language| Owned::new(TISCopyInputSourceForLanguage(language.as_ptr())))
+        } else {
+            Owned::new(TISCopyCurrentASCIICapableKeyboardInputSource())
+        };
+        if let Some(source) = preferred {
+            let matches = is_japanese_input_source(source.as_ptr()) == open;
+            if matches && TISSelectInputSource(source.as_ptr()) == 0 {
+                return true;
+            }
+        }
+        // TISCopyInputSourceForLanguage("ja") can return a Japanese IME's
+        // Roman/ASCII mode if that was used most recently. Fall back to
+        // scanning enabled selectable input sources.
+        let Some(list) = Owned::new(TISCreateInputSourceList(ptr::null_mut(), false)) else {
+            return false;
+        };
+        let count = CFArrayGetCount(list.as_ptr());
+        for index in 0..count {
+            let entry = CFArrayGetValueAtIndex(list.as_ptr(), index);
+            if entry.is_null()
+                || TISGetInputSourceProperty(entry, kTISPropertyInputSourceIsSelectCapable)
+                    != kCFBooleanTrue
+            {
+                continue;
+            }
+            let is_ja = is_japanese_input_source(entry);
+            let matches = if open {
+                is_ja
+            } else {
+                !is_ja
+                    && TISGetInputSourceProperty(entry, kTISPropertyInputSourceIsASCIICapable)
+                        == kCFBooleanTrue
+            };
+            if matches && TISSelectInputSource(entry) == 0 {
+                return true;
+            }
+        }
+        false
     }
 }
 

@@ -253,7 +253,7 @@ fn split_dakuten_kana(c: char) -> Option<(char, char)> {
     }
 }
 
-fn kana_layout_key(c: char, _kb_map: &KeyboardMap) -> Option<KanaLayoutKey> {
+fn kana_layout_key(c: char) -> Option<KanaLayoutKey> {
     match c {
         'ぬ' => Some(KanaLayoutKey::Char('1')),
         'ふ' => Some(KanaLayoutKey::Char('2')),
@@ -325,7 +325,32 @@ fn kana_char_to_key_sequence(c: char, kb_map: &KeyboardMap) -> Option<Vec<KeyStr
         seq.extend(kana_char_to_key_sequence(mark, kb_map)?);
         return Some(seq);
     }
-    let key = kana_layout_key(kana, kb_map)?;
+    if cfg!(windows) && kb_map.has_us_symbol_positions() {
+        // Windows Japanese IME on an ANSI keyboard moves several kana and
+        // punctuation marks to different positions or adds Shift.
+        let physical = match kana {
+            'ろ' => Some((0x29, false)),
+            'ー' => Some((0x0c, true)),
+            'へ' => Some((0x0d, false)),
+            'け' => Some((0x28, false)),
+            'む' => Some((0x2b, false)),
+            '゛' | '゙' => Some((0x1a, false)),
+            '゜' | '゚' => Some((0x1b, false)),
+            '「' | '［' => Some((0x1a, true)),
+            '」' | '］' => Some((0x1b, true)),
+            _ => None,
+        };
+        if let Some((scan, shift)) = physical {
+            return Some(vec![KeyStroke {
+                key: KeySpec::Scancode(scan, false),
+                mods: Modifiers {
+                    shift,
+                    ..Modifiers::none()
+                },
+            }]);
+        }
+    }
+    let key = kana_layout_key(kana)?;
     Some(vec![kana_layout_key_to_stroke(key)])
 }
 
@@ -347,7 +372,7 @@ fn kana_symbol_fallback_stroke(c: char) -> Option<KeyStroke> {
                 mods,
             })
         }
-        '［' => {
+        '「' | '［' => {
             let mut mods = Modifiers::none();
             mods.shift = true;
             Some(KeyStroke {
@@ -355,7 +380,7 @@ fn kana_symbol_fallback_stroke(c: char) -> Option<KeyStroke> {
                 mods,
             })
         }
-        '］' => {
+        '」' | '］' => {
             let mut mods = Modifiers::none();
             mods.shift = true;
             Some(KeyStroke {
@@ -387,15 +412,21 @@ fn kana_symbol_fallback_stroke(c: char) -> Option<KeyStroke> {
     }
 }
 
-fn kana_special_with_f9(c: char) -> Option<Vec<KeyStroke>> {
+fn kana_special_with_f9(c: char, kb_map: &KeyboardMap) -> Option<Vec<KeyStroke>> {
     match c {
         '｀' => {
-            let mut mods = Modifiers::none();
-            mods.shift = true;
+            let us = cfg!(windows) && kb_map.has_us_symbol_positions();
             Some(vec![
                 KeyStroke {
-                    key: KeySpec::Char('@'),
-                    mods,
+                    key: if us {
+                        KeySpec::Scancode(0x29, false)
+                    } else {
+                        KeySpec::Char('@')
+                    },
+                    mods: Modifiers {
+                        shift: !us,
+                        ..Modifiers::none()
+                    },
                 },
                 KeyStroke {
                     key: KeySpec::Scancode(0x43, false), // F9
@@ -474,7 +505,7 @@ fn parse_unit(
         if let Some(stroke) = kana_symbol_fallback_stroke(c) {
             return (vec![stroke], 1);
         }
-        if let Some(seq) = kana_special_with_f9(c) {
+        if let Some(seq) = kana_special_with_f9(c, kb_map) {
             return (seq, 1);
         }
         if let Some(seq) = kana_fullwidth_alnum_with_f9(c) {

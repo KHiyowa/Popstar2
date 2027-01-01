@@ -8062,19 +8062,19 @@
       } else {
         selectField(
           body,
-          "IME へのアクセス方法",
+          "配列を適用する条件",
           {
-            auto: "自動（入力欄 → ウィンドウ）",
-            tsf: "TSF 互換（入力欄を優先）",
-            imm: "IMM（アプリのウィンドウ）",
-            always: "無視（常に変換）",
+            auto: "日本語入力時のみ（自動判定）",
+            tsf: "日本語入力時のみ（入力欄で判定）",
+            imm: "日本語入力時のみ（使用中のウィンドウで判定）",
+            always: "英数入力時も適用する",
           },
           get("ime") === "always" ? "always" : get("ime-access") || "auto",
           (value) => {
             put("ime", value === "always" ? "always" : "imm");
             if (value !== "always") put("ime-access", value);
           },
-          "保存後にすぐ反映されます。「無視」は英数入力時にも配列を適用します。",
+          "通常は自動判定を選びます。特定のアプリで日本語入力に切り替えても配列が効かない場合は、別の判定方法を試してください。",
         );
       }
 

@@ -29,6 +29,7 @@ const POSITIONS: &[(u16, u16, bool)] = &[
     (0x07, 0x2D, false), // X
     (0x10, 0x15, false), // Y
     (0x06, 0x2C, false), // Z
+    (0x32, 0x29, false), // Grave / Hankaku-Zenkaku
     (0x12, 0x02, false), // 1
     (0x13, 0x03, false), // 2
     (0x14, 0x04, false), // 3
@@ -177,34 +178,67 @@ pub(super) fn from_vk(vk: u16) -> Option<u16> {
 
 /// Physical characters for the Apple JIS layout. Other text uses Unicode.
 pub(super) fn from_char(c: char) -> Option<(u16, bool)> {
+    from_char_for(c, false)
+}
+
+/// Physical characters for Apple JIS or ANSI (US) layouts. Other text uses Unicode.
+pub(super) fn from_char_for(c: char, us_keyboard: bool) -> Option<(u16, bool)> {
     const LETTERS: [u16; 26] = [
         0x00, 0x0b, 0x08, 0x02, 0x0e, 0x03, 0x05, 0x04, 0x22, 0x26, 0x28, 0x25, 0x2e, 0x2d, 0x1f,
         0x23, 0x0c, 0x0f, 0x01, 0x11, 0x20, 0x09, 0x0d, 0x07, 0x10, 0x06,
     ];
-    let (base, shift) = match c {
-        'A'..='Z' => (c.to_ascii_lowercase(), true),
-        '!' => ('1', true),
-        '"' => ('2', true),
-        '#' => ('3', true),
-        '$' => ('4', true),
-        '%' => ('5', true),
-        '&' => ('6', true),
-        '\'' => ('7', true),
-        '(' => ('8', true),
-        ')' => ('9', true),
-        '=' => ('-', true),
-        '~' => ('^', true),
-        '|' => ('¥', true),
-        '\x60' => ('@', true),
-        '{' => ('[', true),
-        '}' => (']', true),
-        '+' => (';', true),
-        '*' => (':', true),
-        '<' => (',', true),
-        '>' => ('.', true),
-        '?' => ('/', true),
-        '_' => ('\\', true),
-        _ => (c, false),
+    let (base, shift) = if us_keyboard {
+        match c {
+            'A'..='Z' => (c.to_ascii_lowercase(), true),
+            '!' => ('1', true),
+            '@' => ('2', true),
+            '#' => ('3', true),
+            '$' => ('4', true),
+            '%' => ('5', true),
+            '^' => ('6', true),
+            '&' => ('7', true),
+            '*' => ('8', true),
+            '(' => ('9', true),
+            ')' => ('0', true),
+            '_' => ('-', true),
+            '+' => ('=', true),
+            '~' => ('`', true),
+            '{' => ('[', true),
+            '}' => (']', true),
+            '|' => ('\\', true),
+            ':' => (';', true),
+            '"' => ('\'', true),
+            '<' => (',', true),
+            '>' => ('.', true),
+            '?' => ('/', true),
+            _ => (c, false),
+        }
+    } else {
+        match c {
+            'A'..='Z' => (c.to_ascii_lowercase(), true),
+            '!' => ('1', true),
+            '"' => ('2', true),
+            '#' => ('3', true),
+            '$' => ('4', true),
+            '%' => ('5', true),
+            '&' => ('6', true),
+            '\'' => ('7', true),
+            '(' => ('8', true),
+            ')' => ('9', true),
+            '=' => ('-', true),
+            '~' => ('^', true),
+            '|' => ('¥', true),
+            '\x60' => ('@', true),
+            '{' => ('[', true),
+            '}' => (']', true),
+            '+' => (';', true),
+            '*' => (':', true),
+            '<' => (',', true),
+            '>' => ('.', true),
+            '?' => ('/', true),
+            '_' => ('\\', true),
+            _ => (c, false),
+        }
     };
     let code = match base {
         'a'..='z' => LETTERS[(base as u8 - b'a') as usize],
@@ -219,20 +253,26 @@ pub(super) fn from_char(c: char) -> Option<(u16, bool)> {
         '8' => 0x1c,
         '9' => 0x19,
         '-' => 0x1b,
-        '^' => 0x18,
-        '¥' => 0x5d,
-        '@' => 0x21,
-        '[' => 0x1e,
         ';' => 0x29,
-        ':' => 0x27,
-        ']' => 0x2a,
         ',' => 0x2b,
         '.' => 0x2f,
         '/' => 0x2c,
-        '\\' => 0x5e,
         ' ' => 0x31,
         '\t' => 0x30,
         '\r' | '\n' => 0x24,
+        '=' if us_keyboard => 0x18,
+        '`' if us_keyboard => 0x32,
+        '[' if us_keyboard => 0x21,
+        ']' if us_keyboard => 0x1e,
+        '\\' if us_keyboard => 0x2a,
+        '\'' if us_keyboard => 0x27,
+        '^' if !us_keyboard => 0x18,
+        '¥' if !us_keyboard => 0x5d,
+        '@' if !us_keyboard => 0x21,
+        '[' if !us_keyboard => 0x1e,
+        ':' if !us_keyboard => 0x27,
+        ']' if !us_keyboard => 0x2a,
+        '\\' if !us_keyboard => 0x5e,
         _ => return None,
     };
     Some((code, shift))
@@ -268,10 +308,45 @@ mod tests {
         assert_eq!(from_char('A'), Some((0, true)));
         assert_eq!(from_char('o'), Some((0x1f, false)));
         assert_eq!(from_char('@'), Some((0x21, false)));
+        assert_eq!(from_char('['), Some((0x1e, false)));
+        assert_eq!(from_char(']'), Some((0x2a, false)));
         assert_eq!(from_char('て'), None);
         assert_eq!(from_vk(0x25), Some(0x7b));
         assert_eq!(from_vk(0x26), Some(0x7e));
         assert_eq!(from_vk(0x0d), Some(0x24));
         assert_eq!(from_vk(0xffff), None);
+    }
+
+    #[test]
+    fn us_output_keys_match_ansi_positions_and_grave_round_trips() {
+        assert_eq!(normalized(0x32), Some(physical_key(0x29, false)));
+        assert_eq!(native(0x29, false), Some(0x32));
+        for (ch, expected) in [
+            ('[', Some((0x21, false))),
+            ('{', Some((0x21, true))),
+            (']', Some((0x1e, false))),
+            ('}', Some((0x1e, true))),
+            ('\\', Some((0x2a, false))),
+            ('|', Some((0x2a, true))),
+            ('=', Some((0x18, false))),
+            ('+', Some((0x18, true))),
+            ('-', Some((0x1b, false))),
+            ('_', Some((0x1b, true))),
+            ('\'', Some((0x27, false))),
+            ('"', Some((0x27, true))),
+            (';', Some((0x29, false))),
+            (':', Some((0x29, true))),
+            ('`', Some((0x32, false))),
+            ('~', Some((0x32, true))),
+            ('@', Some((0x13, true))),
+            ('^', Some((0x16, true))),
+            ('&', Some((0x1a, true))),
+            ('*', Some((0x1c, true))),
+            ('(', Some((0x19, true))),
+            (')', Some((0x1d, true))),
+            ('¥', None),
+        ] {
+            assert_eq!(from_char_for(ch, true), expected, "char={ch:?}");
+        }
     }
 }
