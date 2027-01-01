@@ -34,6 +34,10 @@ const JAPANESE: u16 = 0x0411;
 // Allow the IME to establish the first composition before modifying it.
 const INITIAL_KANA_MARK_DELAY: Duration = Duration::from_millis(100);
 const PHYSICAL_SHIFTS: [Key; 2] = [physical_key(0x2a, false), physical_key(0x36, false)];
+
+fn physical_extended(scan: u16, extended: bool) -> bool {
+    extended && !matches!(scan, 0x2a | 0x36)
+}
 const MODIFIERS: [(u16, Key); 6] = [
     (VK_LCONTROL, physical_key(0x1d, false)),
     (VK_RCONTROL, physical_key(0x1d, true)),
@@ -582,6 +586,7 @@ impl Runtime {
                 return false;
             }
         }
+        extended = physical_extended(scan, extended);
         let key = physical_key(scan, extended);
         let modifier = MODIFIERS.iter().any(|&(_, physical)| physical == key);
         let already_captured = modifier && self.captured_modifiers.contains(&key);
@@ -627,6 +632,7 @@ impl Runtime {
         shortcut: bool,
         candidate: bool,
     ) -> bool {
+        let extended = physical_extended(scan, extended);
         let key = physical_key(scan, extended);
         let input = if up {
             self.pressed.remove(&key);
@@ -1887,6 +1893,149 @@ mod tests {
 
     fn wide(value: &str) -> Vec<u16> {
         value.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    fn pinky_runtime() -> Runtime {
+        let planes = crate::profile::Snapshot::File {
+            path: "pinky.kky".into(),
+            bytes: "[ローマ字シフト無し]\na,b\n[ローマ字小指シフト]\nc,d\n"
+                .as_bytes()
+                .to_vec(),
+        }
+        .compile()
+        .unwrap();
+        Runtime::new(
+            Settings::parse("ime=always").unwrap(),
+            Arc::new(RwLock::new(ForegroundSample::default())),
+            planes,
+        )
+    }
+
+    fn japanese_sample(focus: Focus, roman_flag: bool) -> ForegroundSample {
+        ForegroundSample {
+            focus,
+            mode: Mode::Japanese {
+                roman_flag: Some(roman_flag),
+            },
+            allowed: true,
+            method: LiveIme::Always,
+        }
+    }
+
+    fn output_keys(output: &[Output]) -> Vec<KeySpec> {
+        output
+            .iter()
+            .flat_map(|item| match item {
+                Output::Sequence(strokes) => {
+                    strokes.iter().map(|stroke| stroke.key.clone()).collect()
+                }
+                Output::Tap { .. } => Vec::new(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn extended_shift_flag_selects_pinky_plane_across_down_and_up() {
+        for (shift_vk, shift_scan, extended) in [
+            (VK_LSHIFT, 0x2a, false),
+            (VK_LSHIFT, 0x2a, true),
+            (VK_RSHIFT, 0x36, false),
+            (VK_RSHIFT, 0x36, true),
+        ] {
+            let mut runtime = pinky_runtime();
+            let focus = Focus {
+                foreground: 10,
+                control: 11,
+                hkl: JAPANESE as usize,
+            };
+            runtime.apply_context(focus, japanese_sample(focus, true), false);
+            let shift = physical_key(shift_scan, false);
+
+            assert!(
+                !runtime.route_key(shift_vk, shift_scan, extended, false, false, false),
+                "shift down vk={shift_vk:#x} scan={shift_scan:#x} extended={extended}"
+            );
+            assert!(runtime.pressed.contains(&shift));
+            assert!(!runtime.pressed.contains(&physical_key(shift_scan, true)));
+            assert!(runtime.out.is_empty());
+
+            assert!(runtime.route_key(u16::from(b'2'), 0x03, false, false, false, false));
+            assert_eq!(
+                output_keys(&runtime.out),
+                vec![KeySpec::Char('d')],
+                "shifted plane down vk={shift_vk:#x} scan={shift_scan:#x} extended={extended}"
+            );
+            runtime.out.clear();
+            assert!(runtime.route_key(u16::from(b'2'), 0x03, false, true, false, false));
+
+            assert!(
+                !runtime.route_key(shift_vk, shift_scan, extended, true, false, false),
+                "shift up vk={shift_vk:#x} scan={shift_scan:#x} extended={extended}"
+            );
+            assert!(!runtime.pressed.contains(&shift));
+            assert!(runtime.out.is_empty());
+
+            assert!(runtime.route_key(u16::from(b'2'), 0x03, false, false, false, false));
+            assert_eq!(
+                output_keys(&runtime.out),
+                vec![KeySpec::Char('b')],
+                "base plane after up vk={shift_vk:#x} scan={shift_scan:#x} extended={extended}"
+            );
+            runtime.out.clear();
+            assert!(runtime.route_key(u16::from(b'2'), 0x03, false, true, false, false));
+        }
+    }
+
+    #[test]
+    fn other_extended_keys_keep_distinct_extended_identities() {
+        for (vk, scan) in [
+            (VK_RCONTROL, 0x1d),
+            (VK_RMENU, 0x38),
+            (VK_LEFT, 0x4b),
+            (VK_RIGHT, 0x4d),
+            (VK_UP, 0x48),
+            (VK_DOWN, 0x50),
+            (VK_HOME, 0x47),
+        ] {
+            let mut runtime = pinky_runtime();
+            let focus = Focus {
+                foreground: 10,
+                control: 11,
+                hkl: JAPANESE as usize,
+            };
+            runtime.apply_context(focus, japanese_sample(focus, true), false);
+            let extended = physical_key(scan, true);
+            let plain = physical_key(scan, false);
+
+            assert!(
+                !runtime.route_key(vk, scan, true, false, true, false),
+                "down vk={vk:#x}"
+            );
+            assert!(
+                runtime.pressed.contains(&extended),
+                "extended pressed vk={vk:#x}"
+            );
+            assert!(
+                !runtime.pressed.contains(&plain),
+                "plain unexpectedly pressed vk={vk:#x}"
+            );
+            assert!(
+                !runtime.route_key(vk, scan, true, true, true, false),
+                "up vk={vk:#x}"
+            );
+            assert!(
+                !runtime.pressed.contains(&extended),
+                "extended still pressed vk={vk:#x}"
+            );
+        }
+        for scan in [0x2a, 0x36] {
+            assert!(!physical_extended(scan, true), "shift scan={scan:#x}");
+            assert!(!physical_extended(scan, false), "shift scan={scan:#x}");
+        }
+        for scan in [0x1d, 0x38, 0x47, 0x48, 0x4b, 0x4d, 0x50] {
+            assert!(physical_extended(scan, true), "extended scan={scan:#x}");
+            assert!(!physical_extended(scan, false), "plain scan={scan:#x}");
+        }
     }
 
     #[test]
